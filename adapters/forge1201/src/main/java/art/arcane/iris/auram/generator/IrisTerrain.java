@@ -4,11 +4,11 @@ import art.arcane.iris.auram.engine.AuramEngine;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReferenceArray;
-import java.util.function.IntBinaryOperator;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
@@ -23,13 +23,18 @@ final class IrisTerrain implements AutoCloseable {
     // At most 24 MiB of compressed block references (64 vanilla or 22 tall chunks).
     private static final int CACHE_LAYERS = 64 * 384;
     private static final int MAX_STATES = 4096;
-    private final LinkedHashMap<Long, Snapshot> chunks = new LinkedHashMap<>(64, 0.75f, true);
+    private final Map<Long, Snapshot> chunks = Collections.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, Snapshot> eldest) {
+            return size() > capacity;
+        }
+    });
     private final Map<String, BlockState> palette = new HashMap<>();
     private int minY;
     private int height;
     private int capacity;
     private AuramEngine engine;
-    private volatile GroundCache ground;
+    private volatile ColumnCache columns;
     private HolderLookup<Block> registry;
 
     synchronized void bind(ServerLevel level) {
@@ -42,11 +47,11 @@ final class IrisTerrain implements AutoCloseable {
         height = level.getHeight();
         capacity = Math.max(1, CACHE_LAYERS / height);
         engine = AuramEngine.open(world, level.getSeed(), minY, height, level.dimensionType().logicalHeight());
-        ground = new GroundCache(engine::groundY);
+        columns = new ColumnCache(engine::column);
     }
 
-    int groundY(int x, int z) {
-        GroundCache active = ground;
+    long column(int x, int z) {
+        ColumnCache active = columns;
         if (active == null) {
             throw new IllegalStateException("Iris terrain requested outside the Overworld lifetime");
         }
@@ -54,36 +59,45 @@ final class IrisTerrain implements AutoCloseable {
     }
 
     // Keep scalar reads off the chunk generation monitor. A collision or racing miss only costs a resample.
-    static final class GroundCache {
-        private record Sample(int x, int z, int y) {}
+    static final class ColumnCache {
+        @FunctionalInterface
+        interface Sampler {
+            long sample(int x, int z);
+        }
+
+        private record Sample(int x, int z, long column) {}
 
         private final AtomicReferenceArray<Sample> samples = new AtomicReferenceArray<>(8192);
-        private final IntBinaryOperator sampler;
+        private final Sampler sampler;
 
-        GroundCache(IntBinaryOperator sampler) {
+        ColumnCache(Sampler sampler) {
             this.sampler = sampler;
         }
 
-        int get(int x, int z) {
+        long get(int x, int z) {
             int hash = ChunkPos.hash(x, z);
             int slot = (hash ^ (hash >>> 16)) & (samples.length() - 1);
             Sample sample = samples.get(slot);
             if (sample != null && sample.x == x && sample.z == z) {
-                return sample.y;
+                return sample.column;
             }
-            int y = sampler.applyAsInt(x, z);
-            samples.set(slot, new Sample(x, z, y));
-            return y;
+            long column = sampler.sample(x, z);
+            samples.set(slot, new Sample(x, z, column));
+            return column;
         }
     }
 
-    // The engine contract does not promise reentrancy or retained buffer ownership.
-    // Serialize misses through the copy, then allow concurrent reads and section writes.
-    synchronized Snapshot chunk(int chunkX, int chunkZ) {
+    Snapshot chunk(int chunkX, int chunkZ) {
+        long key = ChunkPos.asLong(chunkX, chunkZ);
+        Snapshot cached = chunks.get(key);
+        return cached != null ? cached : generate(chunkX, chunkZ, key);
+    }
+
+    // Serialize engine misses through the copy. No map lock spans generation or river planning.
+    private synchronized Snapshot generate(int chunkX, int chunkZ, long key) {
         if (engine == null) {
             throw new IllegalStateException("Iris terrain requested outside the Overworld lifetime");
         }
-        long key = ChunkPos.asLong(chunkX, chunkZ);
         Snapshot cached = chunks.get(key);
         if (cached != null) {
             return cached;
@@ -113,9 +127,6 @@ final class IrisTerrain implements AutoCloseable {
             }
         }
         Snapshot snapshot = new Snapshot(minY, blocks);
-        if (chunks.size() >= capacity) {
-            chunks.remove(chunks.keySet().iterator().next());
-        }
         chunks.put(key, snapshot);
         return snapshot;
     }
@@ -152,7 +163,7 @@ final class IrisTerrain implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        ground = null;
+        columns = null;
         chunks.clear();
         palette.clear();
         registry = null;

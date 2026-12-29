@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.generator;
 
+import art.arcane.iris.auram.engine.TerrainColumn;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.mojang.serialization.Codec;
@@ -13,6 +14,7 @@ import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.IntBinaryOperator;
+import java.util.function.LongBinaryOperator;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -42,7 +44,7 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 
 /** Iris supplies raw terrain. The native noise generator owns biomes, surface, carvers and decoration. */
 public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
-        implements UnaryOperator<NoiseBasedChunkGenerator>, IntBinaryOperator,
+        implements UnaryOperator<NoiseBasedChunkGenerator>, IntBinaryOperator, LongBinaryOperator,
         Consumer<BiFunction<RandomState, ChunkPos, NoiseChunk.BlockStateFiller>>, AutoCloseable {
     private static final Codec<String> DIMENSION = ExtraCodecs.validate(Codec.STRING, key ->
             key.equals("auram") ? DataResult.success(key) : DataResult.error(() -> "Unknown Iris dimension: " + key));
@@ -100,17 +102,23 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
     /** Highest occupied solid block at exact block coordinates, for native preliminary surface queries. */
     @Override
     public int applyAsInt(int x, int z) {
-        return terrain.groundY(x, z);
+        return TerrainColumn.groundY(terrain.column(x, z));
+    }
+
+    /** Packed v1 column for AuramTerrain climate, at signed block coordinates. */
+    @Override
+    public long applyAsLong(long x, long z) {
+        return terrain.column(Math.toIntExact(x), Math.toIntExact(z));
     }
 
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level, RandomState random) {
-        return firstFreeY(terrain.groundY(x, z), type, level);
+        return firstFreeY(terrain.column(x, z), type, level);
     }
 
-    // The Auram pack has continuous solid columns, then water through Y 62 (checked at engine open), then air.
-    int firstFreeY(int groundY, Heightmap.Types type, LevelHeightAccessor level) {
-        int highest = type.isOpaque().test(Blocks.WATER.defaultBlockState()) ? Math.max(groundY, 62) : groundY;
+    int firstFreeY(long column, Heightmap.Types type, LevelHeightAccessor level) {
+        int highest = type.isOpaque().test(Blocks.WATER.defaultBlockState())
+                ? TerrainColumn.topY(column) : TerrainColumn.groundY(column);
         int bottom = Math.max(getMinY(), level.getMinBuildHeight());
         int top = Math.min(getMinY() + getGenDepth(), level.getMaxBuildHeight());
         int firstFree = Math.min(highest + 1, top);
@@ -119,19 +127,29 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
 
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor level, RandomState random) {
-        IrisTerrain.Snapshot snapshot = terrain.chunk(x >> 4, z >> 4);
-        int min = level.getMinBuildHeight();
-        int bottom = Math.max(getMinY(), min);
+        int bottom = Math.max(getMinY(), level.getMinBuildHeight());
         int top = Math.min(getMinY() + getGenDepth(), level.getMaxBuildHeight());
-        // NoiseColumn is mutable. Give each caller its own array.
-        BlockState[] column = new BlockState[level.getHeight()];
-        Arrays.fill(column, Blocks.AIR.defaultBlockState());
-        for (int y = bottom; y < top; y++) {
-            column[y - min] = snapshot.block(x & 15, y, z & 15);
-        }
-        NoiseColumn result = new NoiseColumn(min, column);
+        NoiseColumn result = rawColumn(terrain.column(x, z), level, bottom, top);
         applyColumnVeins(result, x, z, bottom, top, random);
         return result;
+    }
+
+    // The bundled pack paints contiguous stone, source water and air before native veins.
+    // A structure probe needs just these runs, even if NOISE hasn't generated the chunk yet.
+    static NoiseColumn rawColumn(long sample, LevelHeightAccessor level, int bottom, int top) {
+        int min = level.getMinBuildHeight();
+        BlockState[] column = new BlockState[level.getHeight()];
+        Arrays.fill(column, Blocks.AIR.defaultBlockState());
+        int stoneEnd = Math.min(top, TerrainColumn.groundY(sample) + 1);
+        int waterEnd = Math.min(top, TerrainColumn.waterY(sample) + 1);
+        if (stoneEnd > bottom) {
+            Arrays.fill(column, bottom - min, stoneEnd - min, Blocks.STONE.defaultBlockState());
+        }
+        int waterStart = Math.max(bottom, stoneEnd);
+        if (waterEnd > waterStart) {
+            Arrays.fill(column, waterStart - min, waterEnd - min, Blocks.WATER.defaultBlockState());
+        }
+        return new NoiseColumn(min, column);
     }
 
     void applyColumnVeins(NoiseColumn column, int x, int z, int bottom, int top, RandomState random) {

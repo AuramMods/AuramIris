@@ -1,10 +1,10 @@
 package art.arcane.iris.auram.generator;
 
+import art.arcane.iris.auram.engine.TerrainColumn;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntBinaryOperator;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import net.minecraft.SharedConstants;
@@ -72,6 +72,7 @@ public final class IrisGeneratorSmoke {
         require(codec.parse(ops, marker).error().isPresent(), "accepted unknown dimension");
         live.close();
         checkUnbound(live);
+        checkColumns();
         checkCache();
         System.out.println("Iris generator codec, native inputs, scalar cache and clipped heights passed");
     }
@@ -117,19 +118,31 @@ public final class IrisGeneratorSmoke {
         int max = min + generator.getGenDepth();
         var stone = Blocks.STONE.defaultBlockState();
         var water = Blocks.WATER.defaultBlockState();
+        var air = Blocks.AIR.defaultBlockState();
         for (var bounds : List.of(LevelHeightAccessor.create(min, generator.getGenDepth()),
                 LevelHeightAccessor.create(-128, 128), LevelHeightAccessor.create(48, 16),
-                LevelHeightAccessor.create(80, 112), LevelHeightAccessor.create(max, 16))) {
-            for (var type : Heightmap.Types.values()) {
-                for (int ground = min; ground < max; ground++) {
+                LevelHeightAccessor.create(80, 112), LevelHeightAccessor.create(max, 16),
+                LevelHeightAccessor.create(min - 16, 16), LevelHeightAccessor.create(62, 1))) {
+            int bottom = Math.max(min, bounds.getMinBuildHeight());
+            int top = Math.min(max, bounds.getMaxBuildHeight());
+            for (int ground = min; ground < max; ground++) {
+                long sample = TerrainColumn.pack(ground, ground < 62);
+                NoiseColumn column = IrisChunkGenerator.rawColumn(sample, bounds, bottom, top);
+                for (int y = bounds.getMinBuildHeight(); y < bounds.getMaxBuildHeight(); y++) {
+                    BlockState expected = y < bottom || y >= top ? air : y <= ground ? stone : y <= 62 ? water : air;
+                    if (column.getBlock(y) != expected) {
+                        throw new AssertionError("Clipped column at Y " + y + " with ground " + ground);
+                    }
+                }
+                for (var type : Heightmap.Types.values()) {
                     int expected = bounds.getMinBuildHeight();
-                    for (int y = Math.min(max, bounds.getMaxBuildHeight()) - 1; y >= Math.max(min, expected); y--) {
-                        if (y <= ground ? type.isOpaque().test(stone) : y <= 62 && type.isOpaque().test(water)) {
+                    for (int y = top - 1; y >= bottom; y--) {
+                        if (type.isOpaque().test(column.getBlock(y))) {
                             expected = y + 1;
                             break;
                         }
                     }
-                    if (generator.firstFreeY(ground, type, bounds) != expected) {
+                    if (generator.firstFreeY(sample, type, bounds) != expected) {
                         throw new AssertionError(type + " at Y " + ground + " expected " + expected);
                     }
                 }
@@ -137,26 +150,47 @@ public final class IrisGeneratorSmoke {
         }
     }
 
-    private static void checkUnbound(IntBinaryOperator sampler) {
+    private static void checkUnbound(IrisChunkGenerator generator) {
+        expectUnbound(() -> generator.applyAsInt(-1, 0));
+        expectUnbound(() -> generator.applyAsLong(-1L, 0L));
+    }
+
+    private static void expectUnbound(Runnable query) {
         try {
-            sampler.applyAsInt(-1, 0);
+            query.run();
             throw new AssertionError("sampled without an open world");
         } catch (IllegalStateException expected) {
             require(expected.getMessage().contains("Overworld lifetime"), "unexpected lifecycle error");
         }
     }
 
+    private static void checkColumns() {
+        require(TerrainColumn.pack(-41, false) == 0x0100003e003effd7L, "signed ocean encoding");
+        require(TerrainColumn.pack(54, true) == 0x0101003e003e0036L, "channel encoding");
+        require(TerrainColumn.pack(1023, true) == 0x010003ff03ff03ffL, "dry summit encoding");
+        for (int ground = Short.MIN_VALUE; ground <= Short.MAX_VALUE; ground++) {
+            long sample = TerrainColumn.pack(ground, true);
+            require(TerrainColumn.groundY(sample) == ground, "lost signed ground");
+            require(TerrainColumn.waterY(sample) == Math.max(ground, 62), "wrong water level");
+            require(TerrainColumn.topY(sample) == Math.max(ground, 62), "wrong occupied top");
+            require(TerrainColumn.channel(sample) == (ground < 62), "dry channel");
+            require(!TerrainColumn.channel(TerrainColumn.pack(ground, false)), "unexpected channel");
+        }
+    }
+
     private static void checkCache() {
         int[] calls = {0};
-        var cache = new IrisTerrain.GroundCache((x, z) -> {
+        var cache = new IrisTerrain.ColumnCache((x, z) -> {
             calls[0]++;
-            return x - z;
+            return TerrainColumn.pack(x - z, false);
         });
-        require(cache.get(-17, 8) == -25 && cache.get(-17, 8) == -25 && calls[0] == 1, "lost signed height");
-        var parallel = new IrisTerrain.GroundCache((x, z) -> x * 31 + z);
+        long expected = TerrainColumn.pack(-25, false);
+        require(cache.get(-17, 8) == expected && cache.get(-17, 8) == expected && calls[0] == 1, "lost signed height");
+        var parallel = new IrisTerrain.ColumnCache((x, z) -> TerrainColumn.pack((short) (x * 31 + z), x < 0));
         IntStream.range(-65536, 65536).parallel().forEach(x -> {
             int z = x >> 2;
-            require(parallel.get(x, z) == x * 31 + z, "crossed cache entries");
+            long column = TerrainColumn.pack((short) (x * 31 + z), x < 0);
+            require(parallel.get(x, z) == column, "crossed cache entries");
         });
     }
 
