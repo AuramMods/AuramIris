@@ -37,6 +37,16 @@ rebuilding with a modified API. See the following file in the companion.
 AuramIris/adapters/forge1201/docs/release-sources.md
 COMMIT.txt identifies the corresponding fork revision.
 
+Overworld terrain data
+----------------------
+AuramMods adapted terrain settings from IrisDimensions Overworld 4024
+on 2026-12-29. The Auram pack combines the plain, old-hills, alpine and
+underwater generators with a shared blending radius, new height ranges
+and two regions based on temperate and tundra. IrisDimensions released
+the source data into the public domain. See IrisDimensions-license.md.
+https://github.com/IrisDimensions/overworld/releases/download/4024/overworld.zip
+SHA-256 e3001b2d516a16c916becd1d056c53d300799b58589494cef821987be30c3fa1
+
 Other bundled components
 ------------------------
 * VolmLib 1.1.0.9, native-api, native-terrain-api, volmlib-shared and

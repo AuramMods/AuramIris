@@ -1,0 +1,9 @@
+{
+  "name": "Shelf",
+  "derivative": "minecraft:plains",
+  "vanillaDerivative": "minecraft:plains",
+  "generators": [{"generator": "underwater", "min": -23, "max": -5}],
+  "layers": [
+    {"palette": [{"block": "minecraft:stone"}]}
+  ]
+}

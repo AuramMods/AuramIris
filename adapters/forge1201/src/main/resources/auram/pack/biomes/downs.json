@@ -1,8 +1,8 @@
 {
-  "name": "Grassy Downs",
+  "name": "Downs",
   "derivative": "minecraft:plains",
   "vanillaDerivative": "minecraft:plains",
-  "generators": [{"generator": "folds", "min": -22, "max": 36}],
+  "generators": [{"generator": "plain", "min": 4, "max": 18}],
   "layers": [
     {"palette": [{"block": "minecraft:stone"}]}
   ]

@@ -1,0 +1,9 @@
+{
+  "name": "Foothills",
+  "derivative": "minecraft:plains",
+  "vanillaDerivative": "minecraft:plains",
+  "generators": [{"generator": "old-hills", "min": 8, "max": 60}],
+  "layers": [
+    {"palette": [{"block": "minecraft:stone"}]}
+  ]
+}

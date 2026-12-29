@@ -1,0 +1,13 @@
+{
+  "name": "Highlands",
+  "rarity": 2,
+  "landBiomes": ["foothills", "summits"],
+  "seaBiomes": ["shelf", "basin"],
+  "shoreBiomes": ["strand"],
+  "caveBiomes": ["downs"],
+  "landBiomeZoom": 4.5,
+  "seaBiomeZoom": 4,
+  "shoreHeightMin": 2.2,
+  "shoreHeightMax": 5.2,
+  "shoreHeightZoom": 1.14
+}

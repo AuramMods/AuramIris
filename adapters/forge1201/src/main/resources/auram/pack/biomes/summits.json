@@ -1,0 +1,9 @@
+{
+  "name": "Summits",
+  "derivative": "minecraft:plains",
+  "vanillaDerivative": "minecraft:plains",
+  "generators": [{"generator": "alpine", "min": 18, "max": 188}],
+  "layers": [
+    {"palette": [{"block": "minecraft:stone"}]}
+  ]
+}

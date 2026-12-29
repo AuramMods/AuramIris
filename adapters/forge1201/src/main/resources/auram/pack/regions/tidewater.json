@@ -1,7 +1,13 @@
 {
   "name": "Tidewater",
-  "landBiomes": ["downs"],
-  "seaBiomes": ["strand"],
+  "rarity": 1,
+  "landBiomes": ["downs", "foothills"],
+  "seaBiomes": ["shelf", "basin"],
   "shoreBiomes": ["strand"],
-  "caveBiomes": ["downs"]
+  "caveBiomes": ["downs"],
+  "landBiomeZoom": 3.5,
+  "seaBiomeZoom": 6,
+  "shoreHeightMin": 1,
+  "shoreHeightMax": 5.2,
+  "shoreHeightZoom": 1.14
 }

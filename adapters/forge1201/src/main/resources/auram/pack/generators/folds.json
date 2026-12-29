@@ -1,9 +1,0 @@
-{
-  "seed": 4793,
-  "interpolator": {"function": "NONE", "horizontalScale": 1},
-  "composite": [
-    {"seed": 61, "style": {"style": "SIMPLEX"}, "zoom": 1.9, "opacity": 1},
-    {"seed": 283, "style": {"style": "SIMPLEX"}, "zoom": 0.6, "opacity": 0.29},
-    {"seed": 947, "style": {"style": "SIMPLEX"}, "zoom": 0.2, "opacity": 0.075}
-  ]
-}

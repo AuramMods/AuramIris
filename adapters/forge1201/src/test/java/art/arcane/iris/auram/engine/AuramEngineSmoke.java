@@ -16,12 +16,14 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.ChunkPos;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.Executors;
 
 /** Standalone Java 17 smoke test. Run with the official-name vanilla Minecraft 1.20.1 jar first. */
@@ -62,7 +64,7 @@ public final class AuramEngineSmoke {
             require(original.equals(Files.readString(dimension)) && installedAt.equals(Files.getLastModifiedTime(dimension)),
                     "Reopened world replaced its pack");
             checkNegativeGround(world.resolve("submerged"), registries, height);
-            System.out.println("PASS height=" + height + " 3x3 repeat, incompatible pack rejected and preserved");
+            System.out.println("PASS height=" + height + " origin and terrain profiles repeated, incompatible pack rejected and preserved");
         } finally {
             try (var files = Files.walk(world)) {
                 for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
@@ -73,15 +75,18 @@ public final class AuramEngineSmoke {
     }
 
     private static void checkNegativeGround(Path world, RegistryAccess access, int height) throws Exception {
-        // The bundled folds stay above Y 0. Lower them only in a separate disposable world.
+        // Lower every contributor to the blended height, only in this disposable world.
         Path pack = PilotPack.install(world.resolve("iris/packs"), -64, height, height);
-        for (String name : new String[]{"downs", "strand"}) {
-            Path file = pack.resolve("biomes/" + name + ".json");
-            var biome = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-            var folds = biome.getAsJsonArray("generators").get(0).getAsJsonObject();
-            folds.addProperty("min", -110);
-            folds.addProperty("max", -90);
-            Files.writeString(file, biome.toString());
+        try (var profiles = Files.newDirectoryStream(pack.resolve("biomes"), "*.json")) {
+            for (Path file : profiles) {
+                var biome = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                for (var link : biome.getAsJsonArray("generators")) {
+                    var bounds = link.getAsJsonObject();
+                    bounds.addProperty("min", -110);
+                    bounds.addProperty("max", -90);
+                }
+                Files.writeString(file, biome.toString());
+            }
         }
         try (var engine = AuramEngine.open(world, -123456789L, -64, height, height, access, Thread.currentThread())) {
             checkChunk(engine, -6, -3, height);
@@ -108,8 +113,26 @@ public final class AuramEngineSmoke {
         return entries.freeze();
     }
 
+    private static List<ChunkPos> sampleChunks() {
+        var chunks = new ArrayList<ChunkPos>();
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                chunks.add(new ChunkPos(x, z));
+            }
+        }
+        // The origin window on seed 123456789 is entirely submerged.
+        chunks.add(new ChunkPos(152, -88));   // Basin
+        chunks.add(new ChunkPos(208, 248));   // Shelf
+        chunks.add(new ChunkPos(-249, -257)); // Strand
+        chunks.add(new ChunkPos(248, 248));   // Downs
+        chunks.add(new ChunkPos(184, 248));   // Foothills
+        chunks.add(new ChunkPos(208, 104));   // Summits
+        return chunks;
+    }
+
     private static long[] generate(Path world, RegistryAccess access, int height, int cacheSize, boolean worker) throws Exception {
-        long[] hashes = new long[9];
+        var chunks = sampleChunks();
+        long[] hashes = new long[chunks.size()];
         AuramEngine engine = AuramEngine.open(world, 123456789L, -64, height, height, access, Thread.currentThread());
         var pool = Executors.newSingleThreadExecutor();
         try (engine; AutoCloseable workerShutdown = pool::shutdownNow) {
@@ -122,11 +145,14 @@ public final class AuramEngineSmoke {
             var log = registry.block("minecraft:oak_log[axis=x]");
             require(log.key().equals("minecraft:oak_log[axis=x]"), "Lost non-default axis");
             require(log.withProperty("axis", "z").key().equals("minecraft:oak_log[axis=z]"), "Property change failed");
+            require(engine.groundY(2432, -1408) < 50, "Missing deep ocean floor");
+            require(engine.groundY(3328, 1664) >= 150, "Missing mountain relief");
             // Reopen in reverse order, keeping each hash indexed by the original chunk coordinates.
             for (int i = 0; i < hashes.length; i++) {
                 int index = worker ? hashes.length - 1 - i : i;
-                int cx = index / 3 - 1;
-                int cz = index % 3 - 1;
+                ChunkPos chunk = chunks.get(index);
+                int cx = chunk.x;
+                int cz = chunk.z;
                 hashes[index] = worker ? pool.submit(() -> checkChunk(engine, cx, cz, height)).get()
                         : checkChunk(engine, cx, cz, height);
             }
@@ -156,6 +182,12 @@ public final class AuramEngineSmoke {
                 int ground = -64;
                 for (int y = -64; y < height - 64; y++) {
                     var state = registry.decodeBlockState(terrain.block(x, y, z));
+                    String expected = y <= before[index] ? "minecraft:stone"
+                            : y <= 62 ? "minecraft:water[level=0]" : "minecraft:air";
+                    if (!state.key().equals(expected)) {
+                        throw new AssertionError("Raw column mismatch in chunk " + cx + "," + cz
+                                + " at " + x + "," + y + "," + z + " expected " + expected + " got " + state.key());
+                    }
                     if (state.isSolid()) {
                         ground = y;
                     }
@@ -176,7 +208,7 @@ public final class AuramEngineSmoke {
             }
         }
         require(!ChunkBakeCache.inSparseScope(), "groundY leaked sparse scope after generation");
-        require(low > -64 && high > low, "Missing land or relief");
+        require(low > -64, "Terrain reached the build floor");
         System.out.println("chunk=" + cx + "," + cz + " ground=" + low + ".." + high + " hash=" + hash
                 + " scalar=parity");
         return hash;

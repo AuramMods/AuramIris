@@ -1,0 +1,9 @@
+{
+  "surfaceDetail": 0,
+  "interpolator": {"function": "ROUND", "horizontalScale": 80},
+  "seed": 9101,
+  "composite": [
+    {"style": {"style": "PLATEAU", "zoom": 3}, "seed": 11},
+    {"style": {"style": "SIMPLEX", "zoom": 0.9}, "seed": 12, "opacity": 0.06}
+  ]
+}

@@ -1,17 +1,32 @@
 {
   "name": "Auram",
-  "version": 1,
+  "version": 2,
   "mode": {"type": "OVERWORLD"},
   "dimensionHeight": {"min": -64, "max": 320},
   "logicalHeight": 384,
   "fluidHeight": 62,
-  "regions": ["tidewater"],
-  "landChance": 0,
+  "regions": ["tidewater", "highlands"],
+  "landChance": 0.69,
   "bedrock": false,
   "rockPalette": {"palette": [{"block": "minecraft:stone"}]},
   "fluidPalette": {"palette": [{"block": "minecraft:water"}]},
   "carvingEnabled": false,
   "decorate": false,
   "postProcessing": false,
-  "importedFeatures": {"enabled": false, "mods": false}
+  "importedFeatures": {"enabled": false, "mods": false},
+  "continentalStyle": {
+    "style": "NOWHERE_CELLULAR",
+    "fracture": {"style": "SIMPLEX", "octaves": 2, "zoom": 1, "multiplier": 40},
+    "zoom": 6
+  },
+  "regionStyle": {
+    "style": "CELLULAR",
+    "fracture": {"style": "SIMPLEX", "octaves": 2, "zoom": 1, "multiplier": 60}
+  },
+  "regionZoom": 16.15,
+  "seaBiomeStyle": {"style": "SIMPLEX"},
+  "landBiomeStyle": {
+    "style": "CELLULAR",
+    "fracture": {"style": "SIMPLEX", "octaves": 2, "zoom": 1, "multiplier": 60}
+  }
 }

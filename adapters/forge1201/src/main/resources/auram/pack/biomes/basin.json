@@ -1,0 +1,9 @@
+{
+  "name": "Basin",
+  "derivative": "minecraft:plains",
+  "vanillaDerivative": "minecraft:plains",
+  "generators": [{"generator": "underwater", "min": -66, "max": -24}],
+  "layers": [
+    {"palette": [{"block": "minecraft:stone"}]}
+  ]
+}

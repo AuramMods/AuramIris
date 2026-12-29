@@ -1,5 +1,13 @@
+biomes/basin.json
 biomes/downs.json
+biomes/foothills.json
+biomes/shelf.json
 biomes/strand.json
+biomes/summits.json
 dimensions/auram.json
-generators/folds.json
+generators/alpine.json
+generators/old-hills.json
+generators/plain.json
+generators/underwater.json
+regions/highlands.json
 regions/tidewater.json
