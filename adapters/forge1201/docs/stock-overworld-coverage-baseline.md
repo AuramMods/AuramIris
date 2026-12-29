@@ -4,7 +4,7 @@ Use the [stock baseline](stock-overworld-coverage-baseline.json) to find content
 
 ## Compare a new run
 
-Enable `-Dauramiris.census=true` on a server with the census hook. After startup, set `WORLD` to the save directory and run these commands from `adapters/forge1201` with Python 3. The [tool](../tools/compare_worldgen_baseline.py) accepts plain or gzipped JSON.
+Enable `-Dauramiris.census=true` on a server with the census hook. After startup, set `WORLD` to the save directory and run these commands from `adapters/forge1201` with Python 3. The [tool](../tools/compare_worldgen_baseline.py) accepts a complete schema 1 census or an `auram-overworld-coverage-v1` snapshot on either side, as plain or gzipped JSON.
 
 ```sh
 tool=tools/compare_worldgen_baseline.py
@@ -12,12 +12,21 @@ base=docs/stock-overworld-coverage-baseline.json
 python3 "$tool" "$WORLD/auramiris/diagnostics/worldgen-census.json" --compare "$base" > coverage-delta.json
 ```
 
-Exit 0 prints `{}`. Exit 1 reports differences by category and namespace. `added` and `removed` list whole IDs. For IDs present on both sides, `biomes` lists habitats gained and lost. Removing one ore from plains can therefore show up even if its global reachability stays unchanged. A change to `generateStructures` appears as [before, after]. Exit 2 indicates an input or usage error.
+| Comparison exit | Meaning |
+| --- | --- |
+| 0 | `{}` means the compared metadata and coverage match. |
+| 1 | The JSON reports metadata changes, coverage changes or both. |
+| 2 | The command or input is invalid, including unsupported formats or a census with capture errors. |
+
+The `metadata` section reports changes to `dimension`, `seed`, `generator` and individual entries in `versions` as `[baseline, input]`. A missing value appears as `null`. Census projection selects the Overworld and records Minecraft, Forge and Auram versions. A different seed or generator still produces a full comparison. If `metadata` is the only key, coverage matches. The source digest identifies the capture and is excluded from the comparison.
+
+Coverage changes are grouped by category and namespace. `added` and `removed` list whole IDs. For IDs present on both sides, `biomes` lists habitats gained and lost. Removing one ore from plains can therefore show up even if its global reachability stays unchanged. A change to `generateStructures` appears as `[baseline, input]`.
 
 To check the tool without a server, compare the baseline to itself. With the original compressed capture available separately, regenerate into a new file and verify it byte for byte.
 
 ```sh
 python3 "$tool" "$base" --compare "$base"
+python3 tools/test_compare_worldgen_baseline.py
 python3 "$tool" stock-census.json.gz --build rebuilt.json
 cmp "$base" rebuilt.json
 ```
@@ -35,7 +44,7 @@ cmp "$base" rebuilt.json
 
 The file stores sorted namespaced IDs. Each key under `placedFeatures`, `carvers` or `biomeEligibleStructures` maps to zero-based indices into the sorted `possibleBiomes` list. For common IDs, `{"except":[2]}` means every biome except index 2. The comparator resolves names before comparing. Inline holders use the same encoding under `inlineFeatures` and `inlineCarvers`. Their labels can collapse distinct configurations.
 
-The census reads Forge-modified biome generation settings. The tool unions all steps per biome, discarding order and duplicates. A structure qualifies when it belongs to a possible set and its allowed biomes overlap the source. The projection retains that overlap. Of 369 distinct possible-set members, `minecraft:ruined_portal_nether` alone lacked an overlap. The tool ignores weights, placement rules, step changes, generator hooks and provenance differences. Matching sets alone cannot show that decoration runs or that a biome occurs at any sampled coordinate.
+The census reads Forge-modified biome generation settings. The tool unions all steps per biome, discarding order and duplicates. A structure qualifies when it belongs to a possible set and its allowed biomes overlap the source. The projection retains that overlap. Of 369 distinct possible-set members, `minecraft:ruined_portal_nether` alone lacked an overlap. The tool ignores weights, placement rules, step changes, generator hooks and changes to mods outside the recorded versions. Matching sets alone cannot show that decoration runs or that a biome occurs at any sampled coordinate.
 
 ## Capture and controls
 

@@ -21,7 +21,7 @@ def ids(values):
 
 
 def project(census, digest):
-    if census["schema"] != 1 or census["errors"]:
+    if type(census.get("schema")) is not int or census["schema"] != 1 or census["errors"]:
         raise ValueError("expected a complete schema 1 census with no capture errors")
     world = census["dimensions"][OVERWORLD]
     biomes = sorted(ids(world["possibleBiomes"]))
@@ -65,7 +65,9 @@ def read(path):
     if data.startswith(b"\x1f\x8b"):
         data = gzip.decompress(data)
     obj = json.loads(data)
-    if obj.get("format") == FORMAT:
+    if "format" in obj:
+        if obj["format"] != FORMAT:
+            raise ValueError(f"unsupported coverage format {obj['format']!r}")
         return obj
     return project(obj, hashlib.sha256(data).hexdigest())
 
@@ -102,9 +104,26 @@ def expand(snapshot):
     return result
 
 
+def metadata_diff(before, after):
+    changes = {}
+    for field in ("dimension", "seed", "generator"):
+        pair = [before.get(field), after.get(field)]
+        if pair[0] != pair[1]:
+            changes[field] = pair
+    old, new = before.get("versions", {}), after.get("versions", {})
+    versions = {mod: [old.get(mod), new.get(mod)] for mod in old.keys() | new.keys()
+                if old.get(mod) != new.get(mod)}
+    if versions:
+        changes["versions"] = versions
+    return changes
+
+
 def compare(before, after):
     old, new = expand(before), expand(after)
     changes = {}
+    metadata = metadata_diff(before, after)
+    if metadata:
+        changes["metadata"] = metadata
     if before["generateStructures"] != after["generateStructures"]:
         changes["generateStructures"] = [before["generateStructures"], after["generateStructures"]]
     for group, left in old.items():
@@ -126,7 +145,10 @@ def compare(before, after):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Comparison exits 0 for a match, 1 for metadata or coverage differences, "
+               "2 for invalid inputs or usage.")
     parser.add_argument("input", type=Path, help="census or coverage JSON, optionally gzipped")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--build", type=Path, metavar="OUTPUT", help="write compact JSON")
