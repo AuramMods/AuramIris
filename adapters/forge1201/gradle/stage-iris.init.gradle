@@ -14,6 +14,19 @@ gradle.projectsEvaluated {
     }
 
     def core = root.project(':core')
+
+    // The root minecraftVersion selects a loader matrix that excludes 1.20.1.
+    // Only the embedded core's generated metadata should use the adapter target.
+    core.tasks.named('generateTemplates', Copy) {
+        def adapterMinecraft = '1.20.1'
+        inputs.property('forge1201MinecraftVersion', adapterMinecraft)
+        filesMatching('**/BuildConstants.java') {
+            filter { String line ->
+                line.replaceFirst(/(String MINECRAFT_VERSION\s*=\s*)"[^"]*"/, '$1"' + adapterMinecraft + '"')
+            }
+        }
+    }
+
     def runtimeModules = [
         'native-api', 'native-terrain-api', 'volmlib-shared', 'volmlib-editor-link',
         'paralithic', 'asm', 'concurrentlinkedhashmap-lru', 'caffeine',
