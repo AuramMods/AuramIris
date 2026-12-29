@@ -1,5 +1,7 @@
 package art.arcane.iris.auram.generator;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -53,7 +55,12 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
     ).apply(instance, (key, parameters, settings) ->
             new IrisChunkGenerator(MultiNoiseBiomeSource.createFromPreset(parameters), settings)));
 
+    private static final int VEIN_MIN_Y = -60;
+    private static final int VEIN_MAX_Y = 50;
+
     private final IrisTerrain terrain = new IrisTerrain();
+    // Structure queries often inspect many columns in one chunk. A 4x4x4 grid holds about 17 KiB.
+    private final Cache<ChunkPos, ColumnVeins> columnVeins = CacheBuilder.newBuilder().maximumSize(32).build();
     private volatile BiFunction<RandomState, ChunkPos, NoiseChunk.BlockStateFiller> veinFactory;
 
     private IrisChunkGenerator(BiomeSource source, Holder<NoiseGeneratorSettings> settings) {
@@ -86,6 +93,7 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
 
     @Override
     public void close() {
+        columnVeins.invalidateAll();
         terrain.close();
     }
 
@@ -113,15 +121,45 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor level, RandomState random) {
         IrisTerrain.Snapshot snapshot = terrain.chunk(x >> 4, z >> 4);
         int min = level.getMinBuildHeight();
+        int bottom = Math.max(getMinY(), min);
         int top = Math.min(getMinY() + getGenDepth(), level.getMaxBuildHeight());
         // NoiseColumn is mutable. Give each caller its own array.
         BlockState[] column = new BlockState[level.getHeight()];
         Arrays.fill(column, Blocks.AIR.defaultBlockState());
-        for (int y = Math.max(getMinY(), min); y < top; y++) {
+        for (int y = bottom; y < top; y++) {
             column[y - min] = snapshot.block(x & 15, y, z & 15);
         }
-        return new NoiseColumn(min, column);
+        NoiseColumn result = new NoiseColumn(min, column);
+        applyColumnVeins(result, x, z, bottom, top, random);
+        return result;
     }
+
+    void applyColumnVeins(NoiseColumn column, int x, int z, int bottom, int top, RandomState random) {
+        NoiseGeneratorSettings settings = generatorSettings().value();
+        BlockState host = settings.defaultBlock();
+        if (!settings.oreVeinsEnabled() || !overlapsVeins(bottom, top)
+                || !Heightmap.Types.OCEAN_FLOOR_WG.isOpaque().test(host)) {
+            return;
+        }
+
+        ChunkPos pos = new ChunkPos(x >> 4, z >> 4);
+        // Startup modifiers can replace the settings holder. Never share grids across settings or seeds.
+        ColumnVeins entry = columnVeins.asMap().compute(pos, (key, prior) ->
+                prior != null && prior.random == random && prior.settings == settings
+                        ? prior : new ColumnVeins(random, settings, createVeins(random, key)));
+        // BlockStateFiller has no concurrency contract. Fills use their own independent sampler.
+        synchronized (entry) {
+            FillPos point = new FillPos();
+            for (int y = Math.max(bottom, VEIN_MIN_Y); y < Math.min(top, VEIN_MAX_Y + 1); y++) {
+                if (overlapsVeins(y, y + 1) && column.getBlock(y) == host) {
+                    point.set(x, y, z);
+                    column.setBlock(y, veinMaterial(entry.filler, point, host));
+                }
+            }
+        }
+    }
+
+    private record ColumnVeins(RandomState random, NoiseGeneratorSettings settings, NoiseChunk.BlockStateFiller filler) {}
 
     @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(Executor executor, Blender blender, RandomState random,
@@ -131,7 +169,20 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
 
     // Inclusive iron and copper ranges from OreVeinifier.VeinType. The generation ceiling is exclusive.
     private static boolean overlapsVeins(int bottom, int top) {
-        return bottom < top && ((bottom <= -8 && top > -60) || (bottom <= 50 && top > 0));
+        return bottom < top && ((bottom <= -8 && top > VEIN_MIN_Y) || (bottom <= VEIN_MAX_Y && top > 0));
+    }
+
+    private NoiseChunk.BlockStateFiller createVeins(RandomState random, ChunkPos pos) {
+        var factory = veinFactory;
+        if (factory == null) {
+            throw new IllegalStateException("Iris ore veins require the AuramTerrain generator bridge");
+        }
+        return Objects.requireNonNull(factory.apply(random, pos), "AuramTerrain returned no ore vein filler");
+    }
+
+    private static BlockState veinMaterial(NoiseChunk.BlockStateFiller veins, FillPos point, BlockState host) {
+        BlockState replacement = veins.calculate(point);
+        return replacement != null ? replacement : host;
     }
 
     private ChunkAccess fill(ChunkAccess chunk, RandomState random) {
@@ -141,14 +192,8 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
         int top = Math.min(getMinY() + getGenDepth(), bounds.getMaxBuildHeight());
         NoiseGeneratorSettings settings = generatorSettings().value();
         BlockState defaultBlock = settings.defaultBlock();
-        NoiseChunk.BlockStateFiller veins = null;
-        if (settings.oreVeinsEnabled() && overlapsVeins(bottom, top)) {
-            var factory = veinFactory;
-            if (factory == null) {
-                throw new IllegalStateException("Iris ore veins require the AuramTerrain generator bridge");
-            }
-            veins = Objects.requireNonNull(factory.apply(random, pos), "AuramTerrain returned no ore vein filler");
-        }
+        NoiseChunk.BlockStateFiller veins = settings.oreVeinsEnabled() && overlapsVeins(bottom, top)
+                ? createVeins(random, pos) : null;
 
         IrisTerrain.Snapshot snapshot = terrain.chunk(pos.x, pos.z);
         Heightmap surface = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE_WG);
@@ -171,10 +216,7 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
                             }
                             blockPos.set(pos.getMinBlockX() + x, y, pos.getMinBlockZ() + z);
                             if (veinLayer && state == defaultBlock) {
-                                BlockState replacement = veins.calculate(blockPos);
-                                if (replacement != null) {
-                                    state = replacement;
-                                }
+                                state = veinMaterial(veins, blockPos, state);
                             }
                             section.setBlockState(x, y & 15, z, state, false);
                             surface.update(x, y, z, state);
@@ -195,7 +237,7 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
         return chunk;
     }
 
-    // Shared only within one fill. The vein rule and block callbacks use the same absolute coordinates.
+    // One mutable position per column or fill, never retained in the cache.
     private static final class FillPos extends BlockPos.MutableBlockPos implements DensityFunction.FunctionContext {
         @Override public int blockX() { return getX(); }
         @Override public int blockY() { return getY(); }

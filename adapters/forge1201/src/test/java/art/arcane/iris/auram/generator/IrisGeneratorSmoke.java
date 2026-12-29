@@ -1,6 +1,9 @@
 package art.arcane.iris.auram.generator;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntBinaryOperator;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
@@ -13,13 +16,16 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseSettings;
+import net.minecraft.world.level.levelgen.RandomState;
 
 /** Standalone smoke with Forge's non-final NoiseBasedChunkGenerator and official-name vanilla registries. */
 public final class IrisGeneratorSmoke {
@@ -54,6 +60,9 @@ public final class IrisGeneratorSmoke {
         require(live.getBiomeSource() == nativeSource && live.generatorSettings() == tall, "lost native inputs");
         require(live.getGenDepth() == 1088 && selected.getGenDepth() == 384, "incorrect generation bounds");
         checkHeights(live);
+        var noise = registries.lookupOrThrow(Registries.NOISE);
+        checkColumnVeins(live, RandomState.create(tall.value(), noise, 104729L),
+                RandomState.create(tall.value(), noise, 104730L));
         var saved = codec.encodeStart(ops, live).result().orElseThrow();
         require(saved.equals(marker), "saved mutable runtime settings or source");
         var restart = codec.parse(ops, saved).result().orElseThrow().apply(base);
@@ -65,6 +74,42 @@ public final class IrisGeneratorSmoke {
         checkUnbound(live);
         checkCache();
         System.out.println("Iris generator codec, native inputs, scalar cache and clipped heights passed");
+    }
+
+    private static void checkColumnVeins(IrisChunkGenerator live, RandomState first, RandomState second) {
+        var builds = new AtomicInteger();
+        live.accept((random, pos) -> {
+            builds.incrementAndGet();
+            var busy = new AtomicBoolean();
+            return point -> {
+                require(busy.compareAndSet(false, true), "concurrent use of one vein filler");
+                try {
+                    require(point.blockX() >> 4 == pos.x && point.blockZ() >> 4 == pos.z, "wrong chunk");
+                    int y = point.blockY();
+                    require((y >= -60 && y <= -8) || (y >= 0 && y <= 50), "outside vein bands");
+                    require(y != 0, "sampled water");
+                    if (y != -39) return null;
+                    return (random == first ? Blocks.RAW_IRON_BLOCK : Blocks.TUFF).defaultBlockState();
+                } finally {
+                    busy.set(false);
+                }
+            };
+        });
+        var raw = new BlockState[128];
+        Arrays.fill(raw, Blocks.STONE.defaultBlockState());
+        raw[64] = Blocks.WATER.defaultBlockState();
+        IntStream.range(0, 256).parallel().forEach(i -> {
+            var column = new NoiseColumn(-64, raw.clone());
+            live.applyColumnVeins(column, -16432 + (i & 15), -16512 + (i >> 4), -64, 64, first);
+            require(column.getBlock(-39).is(Blocks.RAW_IRON_BLOCK), "missing column vein");
+            require(column.getBlock(-38).is(Blocks.STONE) && column.getBlock(0).is(Blocks.WATER), "lost raw material");
+        });
+        require(builds.get() == 1, "rebuilt one chunk's vein grids");
+        var column = new NoiseColumn(-64, raw.clone());
+        live.applyColumnVeins(column, -16428, -16503, -64, 64, second);
+        require(builds.get() == 2 && column.getBlock(-39).is(Blocks.TUFF), "reused a different random state");
+        live.applyColumnVeins(column, 0, 0, -7, 0, second);
+        require(builds.get() == 2, "built grids for a disjoint range");
     }
 
     private static void checkHeights(IrisChunkGenerator generator) {
