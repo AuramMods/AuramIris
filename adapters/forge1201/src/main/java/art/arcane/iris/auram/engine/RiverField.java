@@ -16,11 +16,13 @@ final class RiverField {
     private static final int STEP = 64;
     private static final int SIDE = TILE / STEP + 1;
     private static final int CELLS = SIDE * SIDE;
-    private static final int BANK = 52;
-    private static final int POOL_RADIUS = 22;
-    // Center jitter 64 + half tile 256 + point jitter 16 + warped pool and bank (22 + 5 + 52).
-    // Corner cutting stays inside the control points. Include overlapping owners even across negative edges.
-    private static final int REACH = 416;
+    private static final int MAX_BANK = 52;
+    private static final int POOL_RADIUS = 20;
+    private static final int MAX_BEND = 18;
+    private static final int MAX_WIDTH = 10;
+    // A center can move by 64, the outer lattice points another 256 + 16. Corner cutting
+    // stays within the displaced points. Both a bend plus its width and a pool reach at most 28.
+    private static final int REACH = 64 + TILE / 2 + 16 + MAX_BEND + MAX_WIDTH + MAX_BANK;
     private static final int CACHE_SIDE = 32;
 
     private final long seed;
@@ -38,6 +40,9 @@ final class RiverField {
         if (naturalGroundY <= WATER_TOP - 8) {
             return TerrainColumn.pack(naturalGroundY, false);
         }
+        // The same world-space profile applies on both sides of every tile and segment boundary.
+        double shore = 0;
+        double bank = 0;
         int pool = naturalGroundY;
         int channel = naturalGroundY;
         int lastX = Math.floorDiv(x - TILE / 2 + REACH, TILE);
@@ -48,8 +53,12 @@ final class RiverField {
                 if (course.isEmpty()) {
                     continue;
                 }
-                pool = Math.min(pool, poolFloor(course.get(0), x, z, naturalGroundY));
-                channel = Math.min(channel, channelFloor(course, x, z, naturalGroundY));
+                if (bank == 0) {
+                    shore = shoreline(x, z);
+                    bank = 44 + 8 * noise(x / 41.0, z / 41.0);
+                }
+                pool = Math.min(pool, poolFloor(course.get(0), x, z, naturalGroundY, shore, bank));
+                channel = Math.min(channel, channelFloor(course, x, z, naturalGroundY, shore, bank));
             }
         }
         // Compare whole blocks. A submerged bank, an existing sea floor, and the pool at the source
@@ -59,25 +68,20 @@ final class RiverField {
         return TerrainColumn.pack(ground, !pond && channel < WATER_TOP && channel < naturalGroundY);
     }
 
-    private static int poolFloor(Point source, int x, int z, int natural) {
-        double dx = x - source.x;
-        double dz = z - source.z;
-        if (Math.abs(dx) > POOL_RADIUS + BANK + 5 || Math.abs(dz) > POOL_RADIUS + BANK + 3) {
-            return natural;
-        }
-        double distance = Math.hypot(dx + 5 * Math.sin(dz / 9), dz + 3 * Math.sin(dx / 6));
-        return cut(natural, distance, POOL_RADIUS, 8);
+    private static int poolFloor(Point source, int x, int z, int natural, double shore, double bank) {
+        double distance = Math.hypot(x - source.x, z - source.z);
+        return cut(natural, distance, POOL_RADIUS + 8 * shore, 8, bank);
     }
 
-    private static int channelFloor(List<Point> course, int x, int z, int natural) {
+    private static int channelFloor(List<Point> course, int x, int z, int natural, double shore, double bank) {
         int ground = natural;
         int segments = course.size() - 1;
+        double reach = bank + MAX_WIDTH;
         for (int i = 0; i < segments; i++) {
             Point a = course.get(i);
             Point b = course.get(i + 1);
-            // The channel widens from 5 to 9 blocks on either side of its center line.
-            if (x < Math.min(a.x, b.x) - (BANK + 9) || x > Math.max(a.x, b.x) + (BANK + 9)
-                    || z < Math.min(a.z, b.z) - (BANK + 9) || z > Math.max(a.z, b.z) + (BANK + 9)) {
+            if (x < Math.min(a.x, b.x) - reach || x > Math.max(a.x, b.x) + reach
+                    || z < Math.min(a.z, b.z) - reach || z > Math.max(a.z, b.z) + reach) {
                 continue;
             }
             double dx = b.x - a.x;
@@ -85,22 +89,51 @@ final class RiverField {
             double projection = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz);
             double t = Math.max(0, Math.min(1, projection));
             double distance = Math.hypot(x - a.x - t * dx, z - a.z - t * dz);
-            ground = Math.min(ground, cut(natural, distance, 5 + 4 * (i + t) / segments, 4));
+            double radius = 5.5 + 2 * (i + t) / segments + 2.5 * shore;
+            ground = Math.min(ground, cut(natural, distance, radius, 4, bank));
         }
         return ground;
     }
 
+    // Rotated coarse lobes and smaller shoreline detail. Both layers stay within [-1, 1].
+    private double shoreline(int x, int z) {
+        double u = 0.8 * x + 0.6 * z;
+        double v = 0.8 * z - 0.6 * x;
+        return 0.75 * noise(u / 21, v / 21) + 0.25 * noise(x / 9.0, z / 9.0);
+    }
+
+    private double noise(double x, double z) {
+        int i = (int) Math.floor(x);
+        int j = (int) Math.floor(z);
+        double t = ease(x - i);
+        double a = (1 - t) * value(i, j) + t * value(i + 1, j);
+        double b = (1 - t) * value(i, j + 1) + t * value(i + 1, j + 1);
+        return a + (b - a) * ease(z - j);
+    }
+
+    private double value(int x, int z) {
+        // SplitMix64 finalizer on the seeded lattice coordinate.
+        long h = seed ^ (x * 341873128712L) ^ (z * 132897987541L);
+        h = (h ^ (h >>> 30)) * 0xbf58476d1ce4e5b9L;
+        h = (h ^ (h >>> 27)) * 0x94d049bb133111ebL;
+        return (h ^ (h >>> 31)) * 0x1.0p-63;
+    }
+
+    private static double ease(double t) {
+        return t * t * (3 - 2 * t);
+    }
+
     /** Parabolic bed, then a smooth bank that meets unmodified ground with zero additional slope. */
-    private static int cut(int natural, double distance, double radius, int depth) {
-        if (distance >= radius + BANK) {
+    private static int cut(int natural, double distance, double radius, int depth, double bank) {
+        if (distance >= radius + bank) {
             return natural;
         }
         if (distance <= radius) {
             double fraction = distance / radius;
             return (int) Math.round(WATER_TOP - depth * (1 - fraction * fraction));
         }
-        double t = (distance - radius) / BANK;
-        return (int) Math.round(WATER_TOP + (natural - WATER_TOP) * t * t * (3 - 2 * t));
+        double t = (distance - radius) / bank;
+        return (int) Math.round(WATER_TOP + (natural - WATER_TOP) * ease(t));
     }
 
     private record Plan(int tileX, int tileZ, List<Point> course) {}
@@ -145,20 +178,53 @@ final class RiverField {
         if (course.isEmpty()) {
             return course;
         }
-        course = smooth(smooth(course));
-        // A coarse edge can cross a ridge between samples. Reject the entire course, never a segment.
-        Point previous = course.get(0);
+        course = smooth(meander(smooth(smooth(course)), random));
+        // The last smoothing pass adds intermediate samples for checking the displaced course.
+        // Reject the entire course if it crosses a ridge, never an individual segment.
         for (Point point : course) {
-            if (high(point) || high(previous.mix(point, 0.5))) {
+            if (naturalGround.applyAsInt((int) Math.round(point.x), (int) Math.round(point.z)) > 96) {
                 return List.of();
             }
-            previous = point;
         }
         return List.copyOf(course);
     }
 
-    private boolean high(Point point) {
-        return naturalGround.applyAsInt((int) Math.round(point.x), (int) Math.round(point.z)) > 96;
+    /** Move along the local normal, easing between alternate banks at irregular distances.
+     * Keep the pool and sea outlet fixed, and taper the final bend into the mouth. */
+    private static List<Point> meander(List<Point> path, SplittableRandom random) {
+        int last = path.size() - 1;
+        double length = 0;
+        for (int i = 1; i <= last; i++) {
+            length += path.get(i).distance(path.get(i - 1));
+        }
+        double along = 0;
+        double start = 0;
+        double end = random.nextDouble(36, 60);
+        double from = 0;
+        double skew = random.nextDouble(-0.75, 0.75);
+        double to = random.nextDouble(11, MAX_BEND) * (random.nextBoolean() ? 1 : -1);
+        List<Point> bends = new ArrayList<>(path.size());
+        bends.add(path.get(0));
+        for (int i = 1; i < last; i++) {
+            Point previous = path.get(i - 1);
+            Point point = path.get(i);
+            Point next = path.get(i + 1);
+            along += point.distance(previous);
+            while (along > end) {
+                start = end;
+                end += random.nextDouble(29, 69);
+                skew = random.nextDouble(-0.75, 0.75);
+                from = to;
+                to = -Math.copySign(random.nextDouble(6, MAX_BEND), from);
+            }
+            double phase = (along - start) / (end - start);
+            double offset = from + (to - from) * ease(phase + skew * phase * (1 - phase));
+            offset *= ease(Math.min(1, (length - along) / 56));
+            double scale = offset / previous.distance(next);
+            bends.add(new Point(point.x - scale * (next.z - previous.z), point.z + scale * (next.x - previous.x)));
+        }
+        bends.add(path.get(last));
+        return bends;
     }
 
     private static boolean sourceHeight(int y) {

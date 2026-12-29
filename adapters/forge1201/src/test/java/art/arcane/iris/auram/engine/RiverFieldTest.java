@@ -18,9 +18,10 @@ public final class RiverFieldTest {
 
     public static void main(String[] args) throws Exception {
         connectedCoast();
+        windingReach();
         cacheAndEviction();
         simultaneousMisses();
-        System.out.println("PASS RiverField connected coast, roles, seams, eviction and concurrent queries");
+        System.out.println("PASS RiverField connected coast, bends, roles, seams, eviction and concurrent queries");
     }
 
     private static int natural(int x, int z) {
@@ -56,7 +57,7 @@ public final class RiverFieldTest {
         require(channels > 1000, "no sustained channel");
         require(sample(field, -490, -24) == TerrainColumn.pack(54, false), "pond");
         require(sample(field, -390, -21) == TerrainColumn.pack(58, true), "channel");
-        require(sample(field, -400, 0) == TerrainColumn.pack(65, false), "bank");
+        require(sample(field, -400, 0) == TerrainColumn.pack(63, false), "bank");
         require(sample(field, -166, -10) == TerrainColumn.pack(55, false), "uncut sea");
         require(field.sample(-390, -21, -43) == TerrainColumn.pack(-43, false), "deep floor");
 
@@ -85,6 +86,34 @@ public final class RiverFieldTest {
         require(sample(other, -390, -21) != sample(field, -390, -21), "seed ignored");
         RiverField lakeOnly = new RiverField(SEED, RiverFieldTest::natural, (x, z) -> false);
         require(sample(lakeOnly, -390, -21) == TerrainColumn.pack(79, false), "missing sea intent");
+    }
+
+    // This seed has a single channel here. Measure its midpoint, not the varying width of the banks.
+    private static void windingReach() {
+        RiverField field = new RiverField(-9876L, RiverFieldTest::natural, RiverFieldTest::sea);
+        int low = Integer.MAX_VALUE;
+        int high = Integer.MIN_VALUE;
+        int previous = 0;
+        int travel = 0;
+        for (int x = -440; x < -280; x++) {
+            int first = Integer.MAX_VALUE;
+            int last = Integer.MIN_VALUE;
+            int count = 0;
+            for (int z = MIN_Z; z < MIN_Z + HEIGHT; z++) {
+                if (TerrainColumn.channel(sample(field, x, z))) {
+                    first = Math.min(first, z);
+                    last = z;
+                    count++;
+                }
+            }
+            require(count >= 5 && count == last - first + 1, "missing or split channel");
+            int twiceCenter = first + last;
+            low = Math.min(low, twiceCenter);
+            high = Math.max(high, twiceCenter);
+            if (x > -440) travel += Math.abs(twiceCenter - previous);
+            previous = twiceCenter;
+        }
+        require(high - low >= 32 && travel - (high - low) >= 24, "straightened 160-block reach");
     }
 
     private static void visit(int i, long[] columns, boolean[] reached, ArrayDeque<Integer> queue) {
