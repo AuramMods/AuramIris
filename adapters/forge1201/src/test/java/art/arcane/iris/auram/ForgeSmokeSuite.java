@@ -1,5 +1,6 @@
 package art.arcane.iris.auram;
 
+import art.arcane.iris.auram.command.IrisCommandsSmoke;
 import art.arcane.iris.auram.engine.AuramEngineSmoke;
 import art.arcane.iris.auram.engine.RiverFieldTest;
 import art.arcane.iris.auram.generator.IrisGeneratorSmoke;
@@ -13,6 +14,7 @@ public final class ForgeSmokeSuite {
 
     public static void main(String[] args) throws Exception {
         AuramEngineSmoke.main(args);
+        IrisCommandsSmoke.main(args);
         ChunkProbeTest.main(args);
         BiomeSurveySmoke.main(args);
         RiverFieldTest.main(args);

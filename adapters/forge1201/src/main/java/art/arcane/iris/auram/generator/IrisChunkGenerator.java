@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.generator;
 
+import art.arcane.iris.auram.engine.AuramEngine;
 import art.arcane.iris.auram.engine.TerrainColumn;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
@@ -91,6 +92,14 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
 
     void bind(ServerLevel level) {
         terrain.bind(level);
+    }
+
+    public String dimensionLabel() {
+        return terrain.dimensionLabel();
+    }
+
+    public AuramEngine.Inspection inspect(int x, int z) {
+        return terrain.inspect(x, z);
     }
 
     @Override

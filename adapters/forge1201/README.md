@@ -1,6 +1,6 @@
-# AuramIris 5.2.0 for Forge 47.4.10
+# AuramIris 5.2.1 for Forge 47.4.10
 
-**Auram Iris is an opt-in Overworld for new saves.** Use Minecraft 1.20.1 and Java 17. Install `AuramIris-5.2.0.jar` and `AuramTerrain-1.0.3.jar` together in `mods/` on the client and server. Remove older copies of these two mods and keep the rest of the Auram pack, including AuramAtlas.
+**Auram Iris is an opt-in Overworld for new saves.** Use Minecraft 1.20.1 and Java 17. Install `AuramIris-5.2.1.jar` and `AuramTerrain-1.0.4.jar` together in `mods/` on the client and server. Remove older copies of these two mods and keep the rest of the Auram pack, including AuramAtlas.
 
 ## Start a fresh world
 
@@ -11,7 +11,7 @@ Normal and Superflat remain separate choices. The Nether, End and Witchery's Dre
 
 On first load Iris installs the bundled terrain data in `<save>/iris/packs/auram/` with the live Overworld bounds and logical height. **Keep this directory with the save.** Iris reuses it and rejects mismatched bounds, logical height or water level. The save records the generator selection (`irisworldgen:iris`, dimension `auram`). Data packs and mods supply the biome source and noise settings on each load, so changes can affect new chunks.
 
-AuramIris 5.0.0 with AuramTerrain 1.0.1 used a fixed plains biome. AuramIris 5.1.0 with AuramTerrain 1.0.2 added native biome selection to the earlier low hills and standing water. Changing `level-type` or updating the jars does not migrate those saves. Start fresh to get the 5.2.0 terrain pack and coastal channels.
+AuramIris 5.0.0 with AuramTerrain 1.0.1 used a fixed plains biome. AuramIris 5.1.0 with AuramTerrain 1.0.2 added native biome selection to the earlier low hills and standing water. Changing `level-type` or updating the jars does not migrate those saves. Start fresh to get the 5.2.0 terrain pack and coastal channels. AuramIris 5.2.1 keeps that terrain pack unchanged.
 
 ## What generates the Overworld
 
@@ -24,6 +24,13 @@ AuramIris 5.0.0 with AuramTerrain 1.0.1 used a fixed plains biome. AuramIris 5.1
 **Materials and structures.** With large ore veins enabled, the fill step applies Minecraft's vein rule to eligible default solids from Y −60 through −8 for iron and Y 0 through 50 for copper. Minecraft's native generation stages handle bedrock and surface materials, carvers, biome features including ordinary ores, and structures. These stages can change the raw terrain. A registered biome or eligible feature is no guarantee of placement.
 
 The bundled terrain settings adapt IrisDimensions Overworld 4024. See the [terrain credit](src/main/resources/META-INF/auramiris/NOTICE.txt) and [public domain dedication](src/main/resources/META-INF/auramiris/IrisDimensions-license.md).
+
+## Check whether Iris is running
+
+Use `/iris` for help. Players can use these read-only commands without cheats.
+
+* `/iris status` shows the Iris version, active generator and pack biome source for the current dimension. In an active Iris Overworld it also shows the loaded Iris dimension and pack version. This works from the console too.
+* `/iris here` shows your Iris region and surface profile, the raw bed, standing water and wet channel flag, then the Minecraft biome at your feet. The profile describes the terrain before channel cuts. The raw heights include those cuts and precede native generation. If the biome falls in an unloaded chunk, the command reports it as unavailable.
 
 ## Inspect a test world
 
@@ -50,9 +57,9 @@ Run the adapter wrapper from `adapters/forge1201` with JDK 21 and make JDK 25 av
 ./gradlew clean build
 ```
 
-The build writes `build/libs/AuramIris-5.2.0.jar` without installing it. The jar includes the required compatibility code. No separate JVM agent or JVMDowngrader installation is required at runtime.
+The build writes `build/libs/AuramIris-5.2.1.jar` without installing it. The jar includes the required compatibility code. No separate JVM agent or JVMDowngrader installation is required at runtime.
 
-The adapter uses Gradle 8, ForgeGradle 6 and Java 17 compiler APIs. Its `stageIris` task runs the root Gradle 9 wrapper on JDK 25 with `-PirisRuntimeJava=21` and `-PirisVersion=5.2.0`. This keeps the staged core, SPI and engine version aligned with the adapter while leaving the root default alone. The init script compiles the embedded agent for Java 17 and stages the verified core, SPI, VolmLib stamp and selected dependencies. For a separate adapter copy, pass `-PirisRoot=/absolute/path/to/AuramIris`.
+The adapter uses Gradle 8, ForgeGradle 6 and Java 17 compiler APIs. Its `stageIris` task runs the root Gradle 9 wrapper on JDK 25 with `-PirisRuntimeJava=21` and `-PirisVersion=5.2.1`. This keeps the staged core, SPI and engine version aligned with the adapter while leaving the root default alone. The init script compiles the embedded agent for Java 17 and stages the verified core, SPI, VolmLib stamp and selected dependencies. For a separate adapter copy, pass `-PirisRoot=/absolute/path/to/AuramIris`.
 
 Shadow merges the libraries and ForgeGradle reobfuscates that intermediate jar. `java17Mod` then uses JVMDowngrader 2.0.1 and its matching `downgraded-17` provider to convert the merged bytecode and shade only the required API methods under `art.arcane.iris.auram.internal.compat`. The converter reads Iris and Forge compile classpaths to resolve optional type hierarchies. Only the selected runtime libraries are bundled.
 
@@ -76,6 +83,6 @@ Make Java 17 available to Gradle and supply a local vanilla 1.20.1 jar with offi
 ./gradlew clean build engineSmoke17 -PvanillaJar=/absolute/path/to/official-name-1.20.1.jar
 ```
 
-Run `engineSmoke17` explicitly. The standalone suite checks engine startup, executor saturation, flush failures, shutdown, terrain heights and reopening at world heights 384 and 1088. It also tests the content probe, paired biome survey, coastal routing, optional survey profile, generator codec, column heights and ore veins.
+Run `engineSmoke17` explicitly. The standalone suite checks engine startup, executor saturation, flush failures, shutdown, terrain heights and reopening at world heights 384 and 1088. It also tests command access, terrain inspection, loaded biome lookup, the content probe, paired biome survey, coastal routing, optional survey profile, generator codec, column heights and ore veins.
 
 The suite loads development-name adapter classes ahead of the final jar and exercises the converted engine and resources. Vanilla marks `NoiseBasedChunkGenerator` as `final`. The `stageSmokeGenerator` task puts Forge's version of that one class ahead of vanilla on the test classpath so the adapter can extend it. The test does not launch Forge or verify full-pack placement.

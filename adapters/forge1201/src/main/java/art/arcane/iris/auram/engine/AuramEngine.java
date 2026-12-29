@@ -111,6 +111,41 @@ public final class AuramEngine implements AutoCloseable {
         return engine.getComplex().getBridgeStream().get(x, z) == InferredType.SEA;
     }
 
+    public record Inspection(String region, String profile, long column) {}
+
+    private boolean available() {
+        return !closed && !engine.isShuttingDown() && !engine.hasFailed();
+    }
+
+    public String dimensionLabel() {
+        lifecycle.readLock().lock();
+        try {
+            if (!available()) return null;
+            IrisDimension dimension = engine.getDimension();
+            return dimension.getLoadKey() + " v" + dimension.getVersion();
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    /** The natural surface profile precedes the adapter's cuts. The raw column includes them. */
+    public Inspection inspect(int x, int z) {
+        lifecycle.readLock().lock();
+        try {
+            if (!available()) return null;
+            ChunkBakeCache.enterSparse();
+            try {
+                var complex = engine.getComplex();
+                return new Inspection(complex.getRegionStream().get(x, z).getLoadKey(),
+                        complex.naturalSurfaceBiome(x, z).getLoadKey(), column(x, z));
+            } finally {
+                ChunkBakeCache.exitSparse();
+            }
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
     public int groundY(int blockX, int blockZ) {
         return TerrainColumn.groundY(column(blockX, blockZ));
     }

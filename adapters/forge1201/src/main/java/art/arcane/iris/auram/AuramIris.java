@@ -1,6 +1,7 @@
 package art.arcane.iris.auram;
 
 import art.arcane.iris.auram.census.WorldgenCensus;
+import art.arcane.iris.auram.command.IrisCommands;
 import art.arcane.iris.auram.generator.AuramGenerators;
 import art.arcane.iris.auram.probe.ChunkProbe;
 import art.arcane.iris.auram.survey.BiomeSurvey;
@@ -16,5 +17,6 @@ public final class AuramIris {
         WorldgenCensus.register();
         ChunkProbe.register();
         BiomeSurvey.register();
+        IrisCommands.register();
     }
 }

@@ -147,6 +147,14 @@ public final class AuramEngineSmoke {
             require(log.withProperty("axis", "z").key().equals("minecraft:oak_log[axis=z]"), "Property change failed");
             require(engine.groundY(2432, -1408) < 50, "Missing deep ocean floor");
             require(engine.groundY(3328, 1664) >= 150, "Missing mountain relief");
+            // Inspect only on the first pass. Reopening must produce the same blocks without inspection.
+            if (!worker) {
+                checkInspection(engine, 3328, 1664, "highlands", "summits");
+                checkInspection(engine, 3968, 3968, "tidewater", "downs");
+                checkInspection(engine, 2432, -1408, null, "basin");
+                checkInspection(engine, -2688, -4096, "highlands", "summits");
+                System.out.println("PASS locked Iris inspection at height=" + height);
+            }
             // Reopen in reverse order, keeping each hash indexed by the original chunk coordinates.
             for (int i = 0; i < hashes.length; i++) {
                 int index = worker ? hashes.length - 1 - i : i;
@@ -163,8 +171,20 @@ public final class AuramEngineSmoke {
         } catch (IllegalStateException expected) {
             require(expected.getMessage().contains("closed"), "Wrong closed-engine failure: " + expected);
         }
+        require(engine.inspect(0, 0) == null && engine.dimensionLabel() == null, "inspected closed engine");
         require(!IrisPlatforms.isBound(), "Iris platform leaked after close");
         return hashes;
+    }
+
+    private static void checkInspection(AuramEngine engine, int x, int z, String region, String profile) {
+        require("auram v2".equals(engine.dimensionLabel()), "wrong loaded dimension");
+        long before = engine.column(x, z);
+        var sample = engine.inspect(x, z);
+        require(sample != null && profile.equals(sample.profile()), "wrong surface profile: " + sample);
+        require(region == null || region.equals(sample.region()), "wrong region: " + sample);
+        require(sample.column() == before && engine.column(x, z) == before, "changed raw column");
+        require(sample.equals(engine.inspect(x, z)), "inspection changed on repeat");
+        require(!ChunkBakeCache.inSparseScope(), "inspection leaked sparse scope");
     }
 
     private static long checkChunk(AuramEngine engine, int cx, int cz, int height) {

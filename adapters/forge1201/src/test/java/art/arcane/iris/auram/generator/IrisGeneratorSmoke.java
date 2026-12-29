@@ -151,6 +151,8 @@ public final class IrisGeneratorSmoke {
     }
 
     private static void checkUnbound(IrisChunkGenerator generator) {
+        require(generator.dimensionLabel() == null && generator.inspect(-1, 0) == null,
+                "Inactive generator exposed a terrain sample");
         expectUnbound(() -> generator.applyAsInt(-1, 0));
         expectUnbound(() -> generator.applyAsLong(-1L, 0L));
     }

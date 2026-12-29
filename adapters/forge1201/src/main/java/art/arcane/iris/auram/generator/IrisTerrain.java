@@ -50,6 +50,15 @@ final class IrisTerrain implements AutoCloseable {
         columns = new ColumnCache(engine::column);
     }
 
+    // Command reads run on the server thread, like bind and close. Never start a decoded preset.
+    String dimensionLabel() {
+        return engine == null ? null : engine.dimensionLabel();
+    }
+
+    AuramEngine.Inspection inspect(int x, int z) {
+        return engine == null ? null : engine.inspect(x, z);
+    }
+
     long column(int x, int z) {
         ColumnCache active = columns;
         if (active == null) {
