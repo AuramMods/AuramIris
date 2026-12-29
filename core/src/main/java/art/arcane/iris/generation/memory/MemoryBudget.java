@@ -253,17 +253,23 @@ public final class MemoryBudget {
         return ((left ^ sum) & (right ^ sum)) < 0L ? Long.MAX_VALUE : sum;
     }
 
+    static ExecutorService newRebalanceExecutor() {
+        return Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "Iris Memory Budget");
+            // The GC notification thread that starts this worker may not see the mod's classes.
+            thread.setContextClassLoader(MemoryBudget.class.getClassLoader());
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
     private static final class Installed {
         private static final MemoryBudget BUDGET = install();
 
         private static MemoryBudget install() {
             HeapHeadroomMonitor monitor = HeapHeadroomMonitor.get();
             MemoryBudget budget = new MemoryBudget(monitor::headroomBytes);
-            ExecutorService executor = Executors.newSingleThreadExecutor((Runnable runnable) -> {
-                Thread thread = new Thread(runnable, "Iris Memory Budget");
-                thread.setDaemon(true);
-                return thread;
-            });
+            ExecutorService executor = newRebalanceExecutor();
             AtomicBoolean scheduled = new AtomicBoolean();
             AtomicBoolean cycleEnded = new AtomicBoolean();
             AtomicBoolean full = new AtomicBoolean();

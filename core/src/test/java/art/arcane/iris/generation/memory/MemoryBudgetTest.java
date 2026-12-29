@@ -1,16 +1,59 @@
 package art.arcane.iris.generation.memory;
 
+import art.arcane.volmlib.util.hunk.storage.StorageHunk;
 import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class MemoryBudgetTest {
+    @Test
+    public void rebalanceWorkerCanLoadStorageWhenTheNotifyingThreadCannot() throws Exception {
+        Thread caller = Thread.currentThread();
+        ClassLoader original = caller.getContextClassLoader();
+        ClassLoader isolated = ClassLoader.getPlatformClassLoader();
+        String storage = StorageHunk.class.getName();
+        assertThrows(ClassNotFoundException.class, () -> isolated.loadClass(storage));
+
+        MemoryBudget budget = new MemoryBudget(() -> {
+            Thread worker = Thread.currentThread();
+            assertEquals("Iris Memory Budget", worker.getName());
+            assertTrue(worker.isDaemon());
+            ClassLoader loader = worker.getContextClassLoader();
+            try {
+                assertSame(StorageHunk.class, loader.loadClass(storage));
+            } catch (ClassNotFoundException failure) {
+                throw new AssertionError("Budget worker cannot resolve bundled storage", failure);
+            }
+            assertSame(MemoryBudget.class.getClassLoader(), loader);
+            return 4096L;
+        });
+
+        try {
+            caller.setContextClassLoader(isolated);
+            ExecutorService executor = MemoryBudget.newRebalanceExecutor();
+            try {
+                executor.submit(budget::rebalance).get(5, TimeUnit.SECONDS);
+                assertEquals(4096L, budget.budgetBytes());
+                assertSame(isolated, caller.getContextClassLoader());
+            } finally {
+                executor.shutdownNow();
+                assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        } finally {
+            caller.setContextClassLoader(original);
+        }
+    }
+
     @Test
     public void underBudgetTheFreeRoomIsSplitSoLimitsNeverPassTheBudget() {
         FakeCache a = new FakeCache("a", 100L);
