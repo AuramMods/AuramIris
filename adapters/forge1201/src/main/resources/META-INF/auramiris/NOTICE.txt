@@ -1,0 +1,75 @@
+AuramIris for Minecraft 1.20.1 and Forge 47
+===========================================
+
+This modified version of Iris is distributed under the GNU General Public
+License version 3 (GPL-3.0.txt). It comes without warranty, including any
+implied warranty of merchantability or fitness for a particular purpose.
+Individual files and libraries retain their own notices and any grants
+allowing later license versions. Paths below are relative to
+META-INF/auramiris/ inside this jar.
+
+AuramMods modified Iris on 2026-12-28 to provide a Forge 47 adapter,
+Overworld terrain pilot, diagnostics and Java 17 runtime. The build packages
+the engine, SPI, installer and selected library code, filters classes and
+resources, remaps names for Forge and converts newer bytecode for Java 17.
+It redirects two executor calls in Iris GenerationPackRepository and
+VolmLib EditorRelayClient to bounded pools.
+Iris copyright (c) 2022, 2024, 2026 Arcane Arts (Volmit Software).
+https://github.com/VolmitSoftware/Iris
+https://github.com/AuramMods/AuramIris
+
+JvmDowngrader Java API 2.0.1 is used in this jar
+------------------------------------------------
+Copyright (C) 2024 William Gray <jvmdowngrader@wagyourtail.xyz>
+https://github.com/unimined/JvmDowngrader
+
+The library and its use are covered by the GNU Lesser General Public
+License version 2.1 or later. See jvmdowngrader/license/LGPLv2.1.md and
+the author's notice in jvmdowngrader/LICENSE.md. This distribution uses
+the LGPL option. AuramMods modified the packaged API on 2026-12-28 by
+selecting and relocating classes and members from the downgraded-17
+artifact into the mod's private namespace. You may modify the work for
+your own use and reverse engineer it to debug those modifications.
+
+Get the matching source companion alongside the mod download. It contains
+the application and library sources, build scripts and instructions for
+rebuilding with a modified API. See the following file in the companion.
+AuramIris/adapters/forge1201/docs/release-sources.md
+COMMIT.txt identifies the corresponding fork revision.
+
+Other bundled components
+------------------------
+* VolmLib 1.1.0.9, native-api, native-terrain-api, volmlib-shared and
+  volmlib-editor-link. Copyright (c) 2016-2025, 2026 Arcane Arts
+  (Volmit Software). See GPL-3.0.txt and the individual source headers.
+  https://github.com/VolmitSoftware/VolmLib
+  VolmLib's JSON utilities credit JSON.org (copyright 2002 JSON.org).
+  JSON-java's original author requested a public domain dedication.
+  https://github.com/stleary/JSON-java/issues/686
+  https://github.com/stleary/JSON-java/pull/688
+
+* ASM 9.11.1, INRIA and France Telecom. See ASM-BSD-3-Clause.txt.
+* Caffeine 3.3.1, copyright 2014-2019, 2022, 2026 Ben Manes.
+  Includes queue code from JCTools 2.0 by Nitsan Wakart and public
+  domain concurrency contributions. See Apache-2.0.txt.
+* ConcurrentLinkedHashMap LRU 1.4.2, Ben Manes and Google Inc.
+  See ConcurrentLinkedHashMap-NOTICE.txt and Apache-2.0.txt.
+* Paralithic 0.8.1 by dfsek. The v0.8.1 LICENSE contains the MIT
+  grant in Paralithic-MIT.txt. Its README identifies GPLv3, included
+  as GPL-3.0.txt. Includes Parsii by scireum GmbH (Parsii-MIT.txt).
+* toml4j 0.7.2 by Moandji Ezana. See toml4j-MIT.txt.
+* zt-zip 1.18.3, copyright 2012 ZeroTurnaround LLC and 2026 Neeme
+  Praks. Includes modified Apache Commons IO 2.2 code. See
+  zt-zip-NOTICE.txt and Apache-2.0.txt.
+* lz4-java 1.8.1 (at.yawk.lz4), Adrien Grand, Linnaea Von Lavia,
+  Rei Odaira, the Apache Software Foundation and lz4-java contributors.
+  See Apache-2.0.txt. Includes native LZ4, LZ4 HC and xxHash by Yann
+  Collet (2011-present, 2011-2017 and 2012-2016 respectively).
+  See lz4-BSD-2-Clause.txt and xxHash-BSD-2-Clause.txt.
+* jlibdeflate 0.2.0 by Fulcrum Genomics LLC includes native libdeflate
+  by Eric Biggers and Google LLC. See jlibdeflate-MIT.txt and
+  libdeflate-MIT.txt.
+
+AuramMods relocated ASM, Caffeine, ConcurrentLinkedHashMap, Paralithic,
+toml4j, zt-zip and lz4-java into art.arcane.iris.shadow on 2026-12-28.
+The source companion records the original inputs and transformations.
