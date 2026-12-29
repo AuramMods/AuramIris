@@ -80,10 +80,19 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
         tasks.start(engine);
     }
 
+    // MultiBurst has close(), but Java 17's ExecutorService does not extend AutoCloseable.
+    @FunctionalInterface
+    private interface Shutdown extends AutoCloseable {
+        @Override void close();
+    }
+
     @Override
     public void close() {
         // IrisEngine has drained generation. Retire these in reverse order while logging is bound.
-        try (resources; MultiBurst.ioBurst; MultiBurst.hydrology; MultiBurst.burst) {
+        try (resources;
+             Shutdown io = MultiBurst.ioBurst::close;
+             Shutdown hydrology = MultiBurst.hydrology::close;
+             Shutdown burst = MultiBurst.burst::close) {
             tasks.close();
         } finally {
             serverThread = null;

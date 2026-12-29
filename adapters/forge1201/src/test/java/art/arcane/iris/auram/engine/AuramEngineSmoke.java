@@ -2,6 +2,7 @@ package art.arcane.iris.auram.engine;
 
 import art.arcane.iris.configuration.IrisSettings;
 import art.arcane.iris.spi.IrisPlatforms;
+import art.arcane.iris.world.history.PackFlushSmoke;
 import com.mojang.serialization.Lifecycle;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderLookup;
@@ -20,9 +21,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.concurrent.Executors;
 
-/** Standalone Java 21 smoke test. Run with the official-name vanilla Minecraft 1.20.1 jar first. */
+/** Standalone Java 17 smoke test. Run with the official-name vanilla Minecraft 1.20.1 jar first. */
 public final class AuramEngineSmoke {
     public static void main(String[] args) throws Exception {
+        PackFlushSmoke.run();
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         RegistryAccess registries = vanillaRegistries();
@@ -87,7 +89,8 @@ public final class AuramEngineSmoke {
     private static long generate(Path world, RegistryAccess access, int height, int cacheSize, boolean worker) throws Exception {
         long hash = 1;
         AuramEngine engine = AuramEngine.open(world, 123456789L, -64, height, height, access, Thread.currentThread());
-        try (engine; var pool = Executors.newSingleThreadExecutor()) {
+        var pool = Executors.newSingleThreadExecutor();
+        try (engine; AutoCloseable workerShutdown = pool::shutdownNow) {
             int actual = IrisSettings.get().getPerformance().getResourceLoaderCacheSize();
             require(actual == cacheSize, "Expected resourceLoaderCacheSize=" + cacheSize + ", got " + actual);
             System.out.println("height=" + height + " resourceLoaderCacheSize=" + actual);

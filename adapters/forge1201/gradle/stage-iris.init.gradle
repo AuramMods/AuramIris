@@ -4,6 +4,15 @@ gradle.projectsEvaluated {
     def root = gradle.rootProject
     if (root.name != 'Iris') return
 
+    // JVMDowngrader treats embedded jars as resources. Build the installer for 17 here.
+    root.project(':core:agent').tasks.named('compileJava', JavaCompile) {
+        options.release = 17
+    }
+    root.project(':core:agent').tasks.named('jar', Jar) {
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+    }
+
     def core = root.project(':core')
     def runtimeModules = [
         'native-api', 'native-terrain-api', 'volmlib-shared', 'volmlib-editor-link',
@@ -19,7 +28,13 @@ gradle.projectsEvaluated {
             ]
         }
     }
+    // Supply type hierarchies for optional integrations during conversion only.
+    def lookup = core.sourceSets.main.output.classesDirs + core.sourceSets.main.compileClasspath
     root.tasks.register('stageForge1201', Sync) {
+        inputs.files(lookup)
+        doLast {
+            new File(destinationDir, 'lookup.txt').setText(lookup.asPath, 'UTF-8')
+        }
         into(root.providers.gradleProperty('forge1201Stage'))
         from(core.tasks.named('jar'))
         from(root.project(':spi').tasks.named('jar'))

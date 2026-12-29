@@ -14,8 +14,11 @@ import java.util.concurrent.TimeUnit;
 final class ForgeWorldManager implements EngineWorldManager {
     private final Engine engine;
     private final IrisResources resources;
-    private final ScheduledExecutorService maintenance = Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().daemon().name("Auram Iris maintenance").factory());
+    private final ScheduledExecutorService maintenance = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "Auram Iris maintenance");
+        thread.setDaemon(true);
+        return thread;
+    });
     private volatile int entities;
     private volatile int chunks;
     private volatile double saturation;

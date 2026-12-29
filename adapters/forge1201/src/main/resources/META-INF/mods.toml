@@ -24,4 +24,4 @@ ordering = "NONE"
 side = "BOTH"
 
 [features.irisworldgen]
-javaVersion = "[21,)"
+javaVersion = "[17,)"
