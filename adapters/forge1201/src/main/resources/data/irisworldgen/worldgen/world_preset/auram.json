@@ -4,11 +4,7 @@
       "type": "minecraft:overworld",
       "generator": {
         "type": "irisworldgen:iris",
-        "dimension": "auram",
-        "biome_source": {
-          "type": "minecraft:fixed",
-          "biome": "minecraft:plains"
-        }
+        "dimension": "auram"
       }
     },
     "minecraft:the_nether": {

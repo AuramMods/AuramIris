@@ -6,7 +6,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraftforge.common.MinecraftForge;
@@ -121,6 +120,7 @@ public final class ChunkProbe {
 
     private final class Run {
         private final ServerLevel level;
+        private final boolean content = Boolean.getBoolean(PROPERTY + ".content");
         private final ArrayDeque<ChunkPos> requests = new ArrayDeque<>();
         private final long started = System.nanoTime();
         private final JsonObject report = new JsonObject();
@@ -134,12 +134,8 @@ public final class ChunkProbe {
         }
 
         void start() {
-            int x = Integer.parseInt(System.getProperty(PROPERTY + ".centerX", "-1024"));
-            int z = Integer.parseInt(System.getProperty(PROPERTY + ".centerZ", "-1024"));
-            window(x, z);
-            if (Boolean.getBoolean(PROPERTY + ".adjacent")) {
-                window(x + 3, z);
-            }
+            ProbeTargets targets = ProbeTargets.read(System.getProperties());
+            requests.addAll(targets.positions());
             var generator = level.getChunkSource().getGenerator();
             report.addProperty("schema", 1);
             report.addProperty("dimension", level.dimension().location().toString());
@@ -148,20 +144,12 @@ public final class ChunkProbe {
             report.addProperty("minY", level.getMinBuildHeight());
             report.addProperty("maxYExclusive", level.getMaxBuildHeight());
             report.addProperty("seaLevel", generator.getSeaLevel());
-            report.addProperty("centerX", x);
-            report.addProperty("centerZ", z);
-            report.addProperty("requested", requests.size());
+            targets.describe(report);
+            if (content) {
+                report.addProperty("content", true);
+            }
             logger.info("AURAMIRIS_PROBE_START {}", report);
             request();
-        }
-
-        private void window(int x, int z) {
-            // Keep every requested block within Minecraft's hard coordinate limits.
-            int limit = Level.MAX_LEVEL_SIZE / 16;
-            if (x <= -limit || x >= limit - 1 || z <= -limit || z >= limit - 1) {
-                throw new IllegalArgumentException("3x3 outside world bounds at " + x + "," + z);
-            }
-            ChunkPos.rangeClosed(new ChunkPos(x, z), 1).forEachOrdered(requests::add);
         }
 
         private void request() {
@@ -186,7 +174,7 @@ public final class ChunkProbe {
                 throw new IllegalStateException("Unexpected chunk for " + pending);
             }
 
-            JsonObject row = ChunkSnapshot.measure(chunk);
+            JsonObject row = ChunkSnapshot.measure(chunk, content);
             row.addProperty("newChunk", newChunk);
             row.addProperty("readyNanos", ready - requested);
             row.addProperty("scanNanos", System.nanoTime() - ready);

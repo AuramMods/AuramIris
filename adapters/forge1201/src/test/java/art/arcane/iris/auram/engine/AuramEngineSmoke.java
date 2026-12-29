@@ -1,8 +1,10 @@
 package art.arcane.iris.auram.engine;
 
 import art.arcane.iris.configuration.IrisSettings;
+import art.arcane.iris.generation.bake.ChunkBakeCache;
 import art.arcane.iris.spi.IrisPlatforms;
 import art.arcane.iris.world.history.PackFlushSmoke;
+import com.google.gson.JsonParser;
 import com.mojang.serialization.Lifecycle;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderLookup;
@@ -18,6 +20,7 @@ import net.minecraft.server.Bootstrap;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.concurrent.Executors;
 
@@ -40,7 +43,7 @@ public final class AuramEngineSmoke {
             Files.writeString(iris.resolve("iris.json"), """
                     {"performance":{"resourceLoaderCacheSize":%d}}
                     """.formatted(cacheSize));
-            long first = generate(world, registries, height, cacheSize, false);
+            long[] first = generate(world, registries, height, cacheSize, false);
             Path dimension = world.resolve("iris/packs/auram/dimensions/auram.json");
             String original = Files.readString(dimension);
             var installedAt = Files.getLastModifiedTime(dimension);
@@ -54,10 +57,11 @@ public final class AuramEngineSmoke {
                         "Wrong height failure: " + expected);
             }
             require(!IrisPlatforms.isBound(), "Failed open leaked platform");
-            long second = generate(world, registries, height, cacheSize, true);
-            require(first == second, "Chunk changed on restart");
+            long[] second = generate(world, registries, height, cacheSize, true);
+            require(Arrays.equals(first, second), "Chunk changed on restart");
             require(original.equals(Files.readString(dimension)) && installedAt.equals(Files.getLastModifiedTime(dimension)),
                     "Reopened world replaced its pack");
+            checkNegativeGround(world.resolve("submerged"), registries, height);
             System.out.println("PASS height=" + height + " 3x3 repeat, incompatible pack rejected and preserved");
         } finally {
             try (var files = Files.walk(world)) {
@@ -66,6 +70,24 @@ public final class AuramEngineSmoke {
                 }
             }
         }
+    }
+
+    private static void checkNegativeGround(Path world, RegistryAccess access, int height) throws Exception {
+        // The bundled folds stay above Y 0. Lower them only in a separate disposable world.
+        Path pack = PilotPack.install(world.resolve("iris/packs"), -64, height, height);
+        for (String name : new String[]{"downs", "strand"}) {
+            Path file = pack.resolve("biomes/" + name + ".json");
+            var biome = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            var folds = biome.getAsJsonArray("generators").get(0).getAsJsonObject();
+            folds.addProperty("min", -110);
+            folds.addProperty("max", -90);
+            Files.writeString(file, biome.toString());
+        }
+        try (var engine = AuramEngine.open(world, -123456789L, -64, height, height, access, Thread.currentThread())) {
+            checkChunk(engine, -6, -3, height);
+            require(engine.groundY(-96, -48) < 0, "Expected submerged ground below Y 0");
+        }
+        require(!IrisPlatforms.isBound(), "Submerged world leaked platform");
     }
 
     private static RegistryAccess vanillaRegistries() {
@@ -86,8 +108,8 @@ public final class AuramEngineSmoke {
         return entries.freeze();
     }
 
-    private static long generate(Path world, RegistryAccess access, int height, int cacheSize, boolean worker) throws Exception {
-        long hash = 1;
+    private static long[] generate(Path world, RegistryAccess access, int height, int cacheSize, boolean worker) throws Exception {
+        long[] hashes = new long[9];
         AuramEngine engine = AuramEngine.open(world, 123456789L, -64, height, height, access, Thread.currentThread());
         var pool = Executors.newSingleThreadExecutor();
         try (engine; AutoCloseable workerShutdown = pool::shutdownNow) {
@@ -100,18 +122,23 @@ public final class AuramEngineSmoke {
             var log = registry.block("minecraft:oak_log[axis=x]");
             require(log.key().equals("minecraft:oak_log[axis=x]"), "Lost non-default axis");
             require(log.withProperty("axis", "z").key().equals("minecraft:oak_log[axis=z]"), "Property change failed");
-            for (int cx = -1; cx <= 1; cx++) {
-                for (int cz = -1; cz <= 1; cz++) {
-                    int x = cx;
-                    int z = cz;
-                    long chunk = worker ? pool.submit(() -> checkChunk(engine, x, z, height)).get()
-                            : checkChunk(engine, x, z, height);
-                    hash = 31 * hash + chunk;
-                }
+            // Reopen in reverse order, keeping each hash indexed by the original chunk coordinates.
+            for (int i = 0; i < hashes.length; i++) {
+                int index = worker ? hashes.length - 1 - i : i;
+                int cx = index / 3 - 1;
+                int cz = index % 3 - 1;
+                hashes[index] = worker ? pool.submit(() -> checkChunk(engine, cx, cz, height)).get()
+                        : checkChunk(engine, cx, cz, height);
             }
         }
+        try {
+            engine.groundY(0, 0);
+            throw new AssertionError("groundY accepted a closed engine");
+        } catch (IllegalStateException expected) {
+            require(expected.getMessage().contains("closed"), "Wrong closed-engine failure: " + expected);
+        }
         require(!IrisPlatforms.isBound(), "Iris platform leaked after close");
-        return hash;
+        return hashes;
     }
 
     private static long checkChunk(AuramEngine engine, int cx, int cz, int height) {
@@ -119,10 +146,12 @@ public final class AuramEngineSmoke {
         long hash = 1;
         int low = Integer.MAX_VALUE;
         int high = Integer.MIN_VALUE;
+        int[] before = sampleGrounds(engine, cx, cz);
         AuramEngine.Terrain terrain = engine.generate(cx, cz);
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                require(terrain.block(x, -64, z).equals("minecraft:bedrock"), "Missing bedrock");
+                int index = x * 16 + z;
+                require(terrain.block(x, -64, z).equals("minecraft:stone"), "Missing raw stone floor");
                 require(terrain.block(x, height - 65, z).equals("minecraft:air"), "Missing sky");
                 int ground = -64;
                 for (int y = -64; y < height - 64; y++) {
@@ -133,6 +162,11 @@ public final class AuramEngineSmoke {
                     require(terrain.biome(x, y, z).equals("minecraft:plains"), "Unexpected biome");
                     hash = 31 * hash + state.key().hashCode();
                 }
+                int blockX = (cx << 4) + x;
+                int blockZ = (cz << 4) + z;
+                int after = engine.groundY(blockX, blockZ);
+                require(before[index] == ground && after == ground, "groundY mismatch at " + blockX + "," + blockZ
+                        + " height=" + height + " before=" + before[index] + " after=" + after + " occupied=" + ground);
                 if (ground < 62) {
                     require(terrain.block(x, 62, z).equals("minecraft:water[level=0]"), "Missing sea surface");
                     require(terrain.block(x, 63, z).equals("minecraft:air"), "Water extends above the sea");
@@ -141,9 +175,22 @@ public final class AuramEngineSmoke {
                 high = Math.max(high, ground);
             }
         }
+        require(!ChunkBakeCache.inSparseScope(), "groundY leaked sparse scope after generation");
         require(low > -64 && high > low, "Missing land or relief");
-        System.out.println("chunk=" + cx + "," + cz + " ground=" + low + ".." + high + " hash=" + hash);
+        System.out.println("chunk=" + cx + "," + cz + " ground=" + low + ".." + high + " hash=" + hash
+                + " scalar=parity");
         return hash;
+    }
+
+    private static int[] sampleGrounds(AuramEngine engine, int cx, int cz) {
+        int[] values = new int[16 * 16];
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) {
+                values[x * 16 + z] = engine.groundY((cx << 4) + x, (cz << 4) + z);
+            }
+        }
+        require(!ChunkBakeCache.inSparseScope(), "groundY leaked sparse scope before generation");
+        return values;
     }
 
     private static void require(boolean condition, String message) {

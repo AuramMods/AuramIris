@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.engine;
 
+import art.arcane.iris.generation.bake.ChunkBakeCache;
 import art.arcane.iris.generation.runtime.EngineTarget;
 import art.arcane.iris.generation.runtime.IrisEngine;
 import art.arcane.iris.generation.terrain.IrisDimension;
@@ -91,6 +92,25 @@ public final class AuramEngine implements AutoCloseable {
                 failure.addSuppressed(cleanup);
             }
             throw failure;
+        }
+    }
+
+    /** Highest occupied solid world Y in the pilot before native surface, carving and decoration. */
+    public int groundY(int blockX, int blockZ) {
+        lifecycle.readLock().lock();
+        try {
+            if (closed) {
+                throw new IllegalStateException("Auram engine is closed");
+            }
+            ChunkBakeCache.enterSparse();
+            try {
+                int local = engine.getComplex().naturalTrueHeight(blockX, blockZ);
+                return minY + Math.max(0, Math.min(height - 1, local));
+            } finally {
+                ChunkBakeCache.exitSparse();
+            }
+        } finally {
+            lifecycle.readLock().unlock();
         }
     }
 

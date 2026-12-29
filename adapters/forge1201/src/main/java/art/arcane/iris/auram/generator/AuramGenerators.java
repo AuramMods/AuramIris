@@ -18,7 +18,7 @@ public final class AuramGenerators {
     public static void register(IEventBus modBus) {
         DeferredRegister<Codec<? extends ChunkGenerator>> generators =
                 DeferredRegister.create(Registries.CHUNK_GENERATOR, "irisworldgen");
-        generators.register("iris", () -> IrisChunkGenerator.CODEC);
+        generators.register("iris", () -> IrisChunkGenerator.IRIS_CODEC);
         generators.register(modBus);
 
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, AuramGenerators::load);

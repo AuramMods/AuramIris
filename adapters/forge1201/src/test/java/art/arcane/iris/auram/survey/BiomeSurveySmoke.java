@@ -1,0 +1,149 @@
+package art.arcane.iris.auram.survey;
+
+import com.google.gson.JsonParser;
+import com.mojang.serialization.Lifecycle;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.structure.BuiltinStructureSets;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
+
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** Standalone Java 17 test using vanilla registries and noise, without a level or chunk source. */
+public final class BiomeSurveySmoke {
+    public static void main(String[] args) throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        BiomeSurvey.register(); // Inert without opt-in, even outside a Forge runtime.
+        var points = new HashSet<ChunkPos>();
+        for (int i = 1; i <= 16384; i++) {
+            ChunkPos pos = SurveyRun.point(i);
+            require(pos.x >= -2048 && pos.x < 2048 && pos.z >= -2048 && pos.z < 2048, "range");
+            require(points.add(pos), "duplicate survey point");
+        }
+        require(SurveyRun.point(2).equals(new ChunkPos(-1024, 682)), "signed sequence");
+
+        long seed = 104729L;
+        var lookup = VanillaRegistries.createLookup();
+        var sets = lookup.lookupOrThrow(Registries.STRUCTURE_SET);
+        var villages = sets.getOrThrow(BuiltinStructureSets.VILLAGES);
+        var rings = sets.getOrThrow(BuiltinStructureSets.STRONGHOLDS);
+        var source = overworld(lookup, villages.value());
+        var sampler = RandomState.create(lookup.asGetterLookup(), NoiseGeneratorSettings.OVERWORLD, seed).sampler();
+
+        var time = new AtomicLong();
+        var partial = new SurveyRun(seed, source, sampler, List.of(rings), 20000, 0, time::get);
+        require(partial.limit == 16384 && !partial.tick() && partial.columns == 32, "tick cap");
+        time.set(1_000_000_000L);
+        require(partial.tick() && partial.columns == 32, "timeout");
+        var timeout = partial.result("timeout");
+        require(timeout.get("randomSpreadAttempts").getAsInt() == 0, "ring placement");
+        var soft = new SurveyRun(seed, source, sampler, List.of(), 100, 999, () -> time.getAndAdd(500_000));
+        require(!soft.tick() && soft.columns == 3 && soft.report.get("timeoutSeconds").getAsInt() == 300, "time slice");
+        var single = new SurveyRun(seed, source, sampler, List.of(), -1, 60, time::get);
+        require(single.tick() && single.columns == 1, "lower bound");
+
+        var full = new SurveyRun(seed, source, sampler, List.of(rings, villages), 513, 60, time::get);
+        for (int i = 0; i < 16; i++) require(!full.tick(), "premature completion");
+        require(full.tick() && full.columns == 513, "final partial tick");
+        var report = full.result("complete");
+        require(report.get("randomSpreadAttempts").getAsInt() == 64, "placement budget");
+        var observed = new HashSet<String>();
+        for (int y : new int[] {64, -32}) {
+            var rows = report.getAsJsonObject("atY" + y);
+            observed.addAll(rows.keySet());
+            String first = source.getNoiseBiome(2, y / 4, -2730, sampler).unwrapKey().orElseThrow().location().toString();
+            require(rows.getAsJsonObject(first).get("chunkX").getAsInt() == 0
+                    && rows.getAsJsonObject(first).get("chunkZ").getAsInt() == -683, "first example");
+            int sum = 0;
+            for (var entry : rows.entrySet()) {
+                var row = entry.getValue().getAsJsonObject();
+                sum += row.get("count").getAsInt();
+                int x = row.get("chunkX").getAsInt() * 4 + 2;
+                int z = row.get("chunkZ").getAsInt() * 4 + 2;
+                var actual = source.getNoiseBiome(x, y / 4, z, sampler).unwrapKey().orElseThrow();
+                require(actual.location().toString().equals(entry.getKey()), "wrong example");
+            }
+            require(sum == 513 && rows.size() > 1, "counts");
+        }
+        require(observed.size() == report.get("sampledBiomeCount").getAsInt(), "distinct samples");
+        require(source.possibleBiomes().size() == report.get("possibleBiomeCount").getAsInt(), "possible count");
+        var hint = report.getAsJsonObject("randomSpreadCandidates").getAsJsonObject("minecraft:villages");
+        require(hint != null, "expected eligible village candidate");
+        var pos = new ChunkPos(hint.get("chunkX").getAsInt(), hint.get("chunkZ").getAsInt());
+        var spread = (RandomSpreadStructurePlacement) villages.value().placement();
+        require(pos.equals(spread.getPotentialStructureChunk(seed, pos.x, pos.z)), "random spread");
+        var biome = source.getNoiseBiome(pos.x * 4 + 2, 16, pos.z * 4 + 2, sampler);
+        require(villages.value().structures().stream().anyMatch(entry -> entry.structure().value().biomes().contains(biome)
+                && entry.structure().is(ResourceLocation.tryParse(hint.get("eligibleMember").getAsString()))), "eligibility");
+
+        var longer = new SurveyRun(seed, source, sampler, List.of(villages), 2080, 60, time::get);
+        for (int i = 0; i < 65; i++) longer.tick();
+        var repeat = longer.result("complete");
+        require(repeat.get("randomSpreadAttempts").getAsInt() == 256, "placement cap");
+        require(repeat.get("randomSpreadCandidates").equals(report.get("randomSpreadCandidates")), "repeatability");
+
+        var dir = Files.createTempDirectory("survey-test-");
+        var file = dir.resolve("report.json");
+        try {
+            BiomeSurvey.write(file, timeout);
+            BiomeSurvey.write(file, report);
+            require(JsonParser.parseString(Files.readString(file)).equals(report), "report replacement");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(dir);
+        }
+        System.out.println("PASS points=" + points.size() + " sampled=" + observed.size() + " possible="
+                + source.possibleBiomes().size() + " village candidate=" + hint);
+    }
+
+    // RegistrySetBuilder leaves tags empty. Read vanilla village membership from the 1.20.1 jar.
+    private static MultiNoiseBiomeSource overworld(HolderLookup.Provider lookup, StructureSet villages) throws Exception {
+        var registry = new MappedRegistry<>(Registries.BIOME, Lifecycle.stable());
+        lookup.lookupOrThrow(Registries.BIOME).listElements().forEach(biome ->
+                registry.register(biome.key(), biome.value(), Lifecycle.stable()));
+        registry.freeze();
+        var tags = new HashMap<TagKey<Biome>, List<Holder<Biome>>>();
+        for (var entry : villages.structures()) {
+            var tag = entry.structure().value().biomes().unwrapKey().orElseThrow();
+            var path = "/data/minecraft/tags/worldgen/biome/" + tag.location().getPath() + ".json";
+            var members = new ArrayList<Holder<Biome>>();
+            try (var reader = new InputStreamReader(BiomeSurveySmoke.class.getResourceAsStream(path), StandardCharsets.UTF_8)) {
+                for (var id : JsonParser.parseReader(reader).getAsJsonObject().getAsJsonArray("values")) {
+                    var key = ResourceKey.create(Registries.BIOME, ResourceLocation.tryParse(id.getAsString()));
+                    members.add(registry.getHolderOrThrow(key));
+                }
+            }
+            tags.put(tag, members);
+        }
+        registry.bindTags(tags);
+        return MultiNoiseBiomeSource.createFromList(new MultiNoiseBiomeSourceParameterList(
+                MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD, registry.asLookup()).parameters());
+    }
+
+    private static void require(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}

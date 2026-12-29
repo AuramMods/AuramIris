@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.IntBinaryOperator;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
@@ -27,6 +29,7 @@ final class IrisTerrain implements AutoCloseable {
     private int height;
     private int capacity;
     private AuramEngine engine;
+    private volatile GroundCache ground;
     private HolderLookup<Block> registry;
 
     synchronized void bind(ServerLevel level) {
@@ -39,6 +42,39 @@ final class IrisTerrain implements AutoCloseable {
         height = level.getHeight();
         capacity = Math.max(1, CACHE_LAYERS / height);
         engine = AuramEngine.open(world, level.getSeed(), minY, height, level.dimensionType().logicalHeight());
+        ground = new GroundCache(engine::groundY);
+    }
+
+    int groundY(int x, int z) {
+        GroundCache active = ground;
+        if (active == null) {
+            throw new IllegalStateException("Iris terrain requested outside the Overworld lifetime");
+        }
+        return active.get(x, z);
+    }
+
+    // Keep scalar reads off the chunk generation monitor. A collision or racing miss only costs a resample.
+    static final class GroundCache {
+        private record Sample(int x, int z, int y) {}
+
+        private final AtomicReferenceArray<Sample> samples = new AtomicReferenceArray<>(8192);
+        private final IntBinaryOperator sampler;
+
+        GroundCache(IntBinaryOperator sampler) {
+            this.sampler = sampler;
+        }
+
+        int get(int x, int z) {
+            int hash = ChunkPos.hash(x, z);
+            int slot = (hash ^ (hash >>> 16)) & (samples.length() - 1);
+            Sample sample = samples.get(slot);
+            if (sample != null && sample.x == x && sample.z == z) {
+                return sample.y;
+            }
+            int y = sampler.applyAsInt(x, z);
+            samples.set(slot, new Sample(x, z, y));
+            return y;
+        }
     }
 
     // The engine contract does not promise reentrancy or retained buffer ownership.
@@ -116,6 +152,7 @@ final class IrisTerrain implements AutoCloseable {
 
     @Override
     public synchronized void close() {
+        ground = null;
         chunks.clear();
         palette.clear();
         registry = null;

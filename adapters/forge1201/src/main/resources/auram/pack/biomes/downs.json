@@ -4,7 +4,6 @@
   "vanillaDerivative": "minecraft:plains",
   "generators": [{"generator": "folds", "min": -22, "max": 36}],
   "layers": [
-    {"palette": [{"block": "minecraft:grass_block"}]},
-    {"minHeight": 3, "maxHeight": 3, "palette": [{"block": "minecraft:dirt"}]}
+    {"palette": [{"block": "minecraft:stone"}]}
   ]
 }

@@ -7,7 +7,7 @@
   "fluidHeight": 62,
   "regions": ["tidewater"],
   "landChance": 0,
-  "bedrock": true,
+  "bedrock": false,
   "rockPalette": {"palette": [{"block": "minecraft:stone"}]},
   "fluidPalette": {"palette": [{"block": "minecraft:water"}]},
   "carvingEnabled": false,

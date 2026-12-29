@@ -5,12 +5,10 @@ plugins {
 }
 
 def irisRoot = file(providers.gradleProperty('irisRoot').getOrElse('../..')).canonicalFile
-def irisProperties = new Properties()
-new File(irisRoot, 'gradle.properties').withInputStream { irisProperties.load(it) }
 apply from: new File(irisRoot, 'gradle/java21-runtime-exclusions.gradle')
 
 group = 'art.arcane.iris'
-version = irisProperties.getProperty('irisVersion')
+version = '5.1.0'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 minecraft {
@@ -35,7 +33,8 @@ def stageIris = tasks.register('stageIris', Exec) {
         commandLine './gradlew'
     }
     args '--init-script', file('gradle/stage-iris.init.gradle').absolutePath,
-        '-PirisRuntimeJava=21', '-Prelease', "-Pforge1201Stage=${stageDirectory.get().asFile}",
+        "-PirisVersion=${project.version}", '-PirisRuntimeJava=21', '-Prelease',
+        "-Pforge1201Stage=${stageDirectory.get().asFile}",
         "--max-workers=${gradle.startParameter.maxWorkerCount}", ':stageForge1201'
     if (gradle.startParameter.offline) args '--offline'
 }
@@ -149,10 +148,10 @@ tasks.named('assemble') { dependsOn java17Mod }
 // Run the mapped adapter against the *shipped* engine, without the original Java 21 libraries.
 tasks.register('engineSmoke17', JavaExec) {
     group = 'verification'
-    description = 'Generate and reopen two test worlds on Java 17 with -PvanillaJar=<official-name 1.20.1 jar>.'
+    description = 'Run engine, probe and biome survey tests on Java 17 with -PvanillaJar=<official-name 1.20.1 jar>.'
     dependsOn java17Mod, 'testClasses'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
-    mainClass = 'art.arcane.iris.auram.engine.AuramEngineSmoke'
+    mainClass = 'art.arcane.iris.auram.ForgeSmokeSuite'
     classpath = files(sourceSets.test.output.classesDirs, sourceSets.main.output.classesDirs, finalMod,
         providers.gradleProperty('vanillaJar'), gameLibraries)
     maxHeapSize = '1g'

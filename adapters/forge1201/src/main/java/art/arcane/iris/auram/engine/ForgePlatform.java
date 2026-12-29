@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.engine;
 
+import art.arcane.iris.BuildConstants;
 import art.arcane.iris.configuration.IrisSettings;
 import art.arcane.iris.generation.concurrent.MultiBurst;
 import art.arcane.iris.generation.runtime.Engine;
@@ -107,7 +108,7 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
 
     @Override public String platformName() { return "Forge"; }
     @Override public String minecraftVersion() { return "1.20.1"; }
-    @Override public String irisVersion() { return "5.0.0"; }
+    @Override public String irisVersion() { return BuildConstants.VERSION; }
     @Override public PlatformRegistries registries() { return registries; }
     @Override public PlatformStructureHooks structureHooks() { return registries; }
     @Override public PlatformBiomeWriter biomeWriter() { return registries; }

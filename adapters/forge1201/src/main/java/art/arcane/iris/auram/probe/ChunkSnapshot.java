@@ -27,7 +27,8 @@ final class ChunkSnapshot {
 
     private ChunkSnapshot() {}
 
-    static JsonObject measure(LevelChunk chunk) {
+    static JsonObject measure(LevelChunk chunk, boolean includeContent) {
+        ChunkContent content = includeContent ? new ChunkContent() : null;
         JsonObject row = new JsonObject();
         row.addProperty("x", chunk.getPos().x);
         row.addProperty("z", chunk.getPos().z);
@@ -53,6 +54,9 @@ final class ChunkSnapshot {
                         blocks.update(palette.computeIfAbsent(state, ChunkSnapshot::encode));
                         if (!state.isAir()) {
                             nonAir++;
+                            if (content != null) {
+                                content.block(x, baseY + y, z, state);
+                            }
                         }
                         if (!state.getFluidState().isEmpty()) {
                             fluids++;
@@ -86,6 +90,9 @@ final class ChunkSnapshot {
         biomeCounts.forEach(counts::addProperty);
         row.add("biomeQuarts", counts);
         heights(chunk, highest, row);
+        if (content != null) {
+            row.add("content", content.report(chunk));
+        }
         return row;
     }
 
