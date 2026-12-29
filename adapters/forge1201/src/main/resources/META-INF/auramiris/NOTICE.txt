@@ -47,6 +47,32 @@ the source data into the public domain. See IrisDimensions-license.md.
 https://github.com/IrisDimensions/overworld/releases/download/4024/overworld.zip
 SHA-256 e3001b2d516a16c916becd1d056c53d300799b58589494cef821987be30c3fa1
 
+AuramMods adapted additional Overworld 4024 data on 2026-12-29 for
+AuramIris 5.2.2. The archive above corresponds to upstream commit
+096b25e21d3aa9beac33f0cdfd866db44f9114d7.
+
+* Temperate Plains, Osaka Violet Forest and Calcite Peaks use the colors
+  and climate of temperate/plains, the wisteria form of
+  temperate/osaka-violet-forest and mountain/calcite-base, respectively.
+  The Forge definitions use vanilla Minecraft 1.20.1 plains, forest and
+  stony peaks as baselines for spawns, carvers and features. The Auram
+  pack also includes Terralith 2.5.4 by Stardust Labs, distributed
+  separately under the Stardust Labs License.
+  https://modrinth.com/datapack/terralith
+* The habitat atlas contains 66 surface shapes baked from seven procedural
+  families, including field oaks, rocks, upright and leaning wisterias,
+  chalk needles and outcrops. The conversion omits buried cells and trims
+  unsupported leaves. See adapters/forge1201/tools/objects/README.md and
+  sources.json in that directory in the AuramIris source companion.
+* Pack version 3 uses caves/noise/shared/shallow/sealed-tunnels.json with
+  a vertical range of 12 to 48 blocks above the world floor and lava
+  disabled for that profile. Other carvers can alter the result.
+* Plains Camp uses the generated camp layout, ten procedural recipes,
+  the camp-goods snippet and two loot sources. The cookpot uses the
+  Minecraft 1.20.1 chain block. The tools list omits 15 unavailable items.
+  The Forge loot tables translate rarity to weights and use the original
+  durability ranges as fractions remaining. Minecraft rounds damage down.
+
 Other bundled components
 ------------------------
 * VolmLib 1.1.0.9, native-api, native-terrain-api, volmlib-shared and

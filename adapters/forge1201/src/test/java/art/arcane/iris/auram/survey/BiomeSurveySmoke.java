@@ -11,9 +11,11 @@ import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -25,9 +27,10 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStruct
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -210,7 +213,39 @@ public final class BiomeSurveySmoke {
         require(!all.get("atY-32Sha256").equals(third.getAsJsonObject("all").get("atY-32Sha256")), "ordered coordinates");
     }
 
-    // RegistrySetBuilder leaves tags empty. Read vanilla village membership from the 1.20.1 jar.
+    // RegistrySetBuilder leaves tags empty. The smoke classpath puts the mod ahead of
+    // vanilla and includes two copies of vanilla data. Apply direct village IDs low to high.
+    private static List<Holder<Biome>> villageMembers(MappedRegistry<Biome> registry, TagKey<Biome> tag) throws Exception {
+        var loader = BiomeSurveySmoke.class.getClassLoader();
+        var path = "data/minecraft/tags/worldgen/biome/" + tag.location().getPath() + ".json";
+        var resources = Collections.list(loader.getResources(path));
+        Collections.reverse(resources);
+        var members = new LinkedHashSet<Holder<Biome>>();
+        for (var resource : resources) {
+            try (var reader = new InputStreamReader(resource.openStream(), StandardCharsets.UTF_8)) {
+                var file = JsonParser.parseReader(reader).getAsJsonObject();
+                if (file.has("replace") && file.get("replace").getAsBoolean()) members.clear();
+                for (var value : file.getAsJsonArray("values")) {
+                    var id = ResourceLocation.tryParse(value.getAsString());
+                    require(id != null, "invalid biome in " + resource + ": " + value);
+                    if (id.getNamespace().equals("irisworldgen")) {
+                        // VanillaRegistries has no datapack biomes. Still verify the referenced file exists.
+                        require(loader.getResource("data/irisworldgen/worldgen/biome/" + id.getPath() + ".json") != null,
+                                "missing Iris biome " + id);
+                    } else {
+                        members.add(registry.getHolderOrThrow(ResourceKey.create(Registries.BIOME, id)));
+                    }
+                }
+            }
+        }
+        require(!members.isEmpty(), "missing vanilla village biomes for " + tag);
+        if (tag.equals(BiomeTags.HAS_VILLAGE_PLAINS)) {
+            require(members.contains(registry.getHolderOrThrow(Biomes.PLAINS))
+                    && members.contains(registry.getHolderOrThrow(Biomes.MEADOW)), "incomplete village_plains tag");
+        }
+        return List.copyOf(members);
+    }
+
     private static MultiNoiseBiomeSource overworld(HolderLookup.Provider lookup, StructureSet villages) throws Exception {
         var registry = new MappedRegistry<>(Registries.BIOME, Lifecycle.stable());
         lookup.lookupOrThrow(Registries.BIOME).listElements().forEach(biome ->
@@ -219,15 +254,7 @@ public final class BiomeSurveySmoke {
         var tags = new HashMap<TagKey<Biome>, List<Holder<Biome>>>();
         for (var entry : villages.structures()) {
             var tag = entry.structure().value().biomes().unwrapKey().orElseThrow();
-            var path = "/data/minecraft/tags/worldgen/biome/" + tag.location().getPath() + ".json";
-            var members = new ArrayList<Holder<Biome>>();
-            try (var reader = new InputStreamReader(BiomeSurveySmoke.class.getResourceAsStream(path), StandardCharsets.UTF_8)) {
-                for (var id : JsonParser.parseReader(reader).getAsJsonObject().getAsJsonArray("values")) {
-                    var key = ResourceKey.create(Registries.BIOME, ResourceLocation.tryParse(id.getAsString()));
-                    members.add(registry.getHolderOrThrow(key));
-                }
-            }
-            tags.put(tag, members);
+            tags.put(tag, villageMembers(registry, tag));
         }
         registry.bindTags(tags);
         return MultiNoiseBiomeSource.createFromList(new MultiNoiseBiomeSourceParameterList(

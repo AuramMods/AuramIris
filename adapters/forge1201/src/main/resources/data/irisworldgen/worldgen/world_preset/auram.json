@@ -4,7 +4,8 @@
       "type": "minecraft:overworld",
       "generator": {
         "type": "irisworldgen:iris",
-        "dimension": "auram"
+        "dimension": "auram",
+        "habitat_version": 1
       }
     },
     "minecraft:the_nether": {

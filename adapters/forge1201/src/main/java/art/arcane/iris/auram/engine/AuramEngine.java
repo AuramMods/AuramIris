@@ -1,6 +1,7 @@
 package art.arcane.iris.auram.engine;
 
 import art.arcane.iris.generation.bake.ChunkBakeCache;
+import art.arcane.iris.generation.mantle.AuramCaveMask;
 import art.arcane.iris.generation.runtime.EngineTarget;
 import art.arcane.iris.generation.runtime.IrisEngine;
 import art.arcane.iris.generation.terrain.InferredType;
@@ -14,7 +15,9 @@ import net.minecraft.core.RegistryAccess;
 
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.LongBinaryOperator;
 
 /** One saved Overworld owns the process-wide Iris services until its final chunk has drained. */
 public final class AuramEngine implements AutoCloseable {
@@ -24,6 +27,7 @@ public final class AuramEngine implements AutoCloseable {
     private final int minY;
     private final int height;
     private final RiverField rivers;
+    private CampPlanner camps;
     private boolean closed;
 
     private AuramEngine(ForgePlatform platform, IrisEngine engine, long seed, int minY, int height) {
@@ -100,8 +104,8 @@ public final class AuramEngine implements AutoCloseable {
         }
     }
 
-    // RiverField calls these synchronously inside column() or shapeChannels(). Both paths
-    // hold the lifecycle read lock and a sparse scope, and neither callback consults rivers.
+    // RiverField callbacks run under the caller's lifecycle read lock and sparse scope.
+    // Neither callback may consult the shaped column.
     private int naturalGroundY(int x, int z) {
         int local = engine.getComplex().naturalTrueHeight(x, z);
         return minY + Math.max(0, Math.min(height - 1, local));
@@ -137,13 +141,52 @@ public final class AuramEngine implements AutoCloseable {
             try {
                 var complex = engine.getComplex();
                 return new Inspection(complex.getRegionStream().get(x, z).getLoadKey(),
-                        complex.naturalSurfaceBiome(x, z).getLoadKey(), column(x, z));
+                        complex.naturalSurfaceBiome(x, z).getLoadKey(), sampleColumn(x, z, naturalGroundY(x, z)));
             } finally {
                 ChunkBakeCache.exitSparse();
             }
         } finally {
             lifecycle.readLock().unlock();
         }
+    }
+
+    public record HabitatSample(String region, String profile, double rank, long column) {}
+
+    /** Read the natural LAND selector at the same signed origin as the cached post-cut column. */
+    public HabitatSample habitat(int x, int z, long column) {
+        lifecycle.readLock().lock();
+        try {
+            if (!available() || engine.getDimension().getVersion() < 3) return null;
+            ChunkBakeCache.enterSparse();
+            try {
+                var complex = engine.getComplex();
+                var region = complex.getRegionStream().get(x, z);
+                return new HabitatSample(region.getLoadKey(), complex.naturalSurfaceBiome(x, z).getLoadKey(),
+                        complex.biomePickNoise(region, InferredType.LAND, x, z), column);
+            } finally {
+                ChunkBakeCache.exitSparse();
+            }
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    /** Only an opted-in generator requests a plan. Keep all planner reads inside the engine lifetime. */
+    public Optional<CampPlanner.Plan> planCamp(int x, int z, long layoutSeed, LongBinaryOperator columns,
+                                               CampPlanner.Habitat habitat) {
+        lifecycle.readLock().lock();
+        try {
+            if (!available() || engine.getDimension().getVersion() < 3) return Optional.empty();
+            return campPlanner().plan(x, z, layoutSeed, columns, habitat);
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    // Serialize first construction only. The plan can call back into terrain and biome sampling.
+    private synchronized CampPlanner campPlanner() {
+        if (camps == null) camps = new CampPlanner(engine);
+        return camps;
     }
 
     public int groundY(int blockX, int blockZ) {
@@ -159,11 +202,27 @@ public final class AuramEngine implements AutoCloseable {
             }
             ChunkBakeCache.enterSparse();
             try {
-                int natural = naturalGroundY(blockX, blockZ);
-                return rivers == null ? TerrainColumn.pack(natural, false) : rivers.sample(blockX, blockZ, natural);
+                return sampleColumn(blockX, blockZ, naturalGroundY(blockX, blockZ));
             } finally {
                 ChunkBakeCache.exitSparse();
             }
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    private long sampleColumn(int x, int z, int natural) {
+        return rivers == null ? TerrainColumn.pack(natural, false) : rivers.sample(x, z, natural);
+    }
+
+    /** Sample private cave geometry without generating the chunk or retaining live mantle data. */
+    public AuramCaveMask caveMask(int chunkX, int chunkZ) {
+        lifecycle.readLock().lock();
+        try {
+            if (closed) {
+                throw new IllegalStateException("Auram engine is closed");
+            }
+            return AuramCaveMask.sample(engine, chunkX, chunkZ);
         } finally {
             lifecycle.readLock().unlock();
         }
@@ -191,16 +250,18 @@ public final class AuramEngine implements AutoCloseable {
         }
     }
 
-    // Use the actual Iris paint as the input. Keep every block outside the changed interval,
-    // including submerged ground beneath the channel and the original sea above it.
+    // A cave can interrupt the painted stone. Use the same uncarved height as column()
+    // and change only (bed, natural], preserving the caves below and the sea above.
     private void shapeChannels(int originX, int originZ, Hunk<NativeBlockState> blocks) {
         NativeBlockState water = platform.registries().block("minecraft:water");
         ChunkBakeCache.enterSparse();
         try {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
-                    int natural = paintedGroundY(blocks, x, z);
-                    long column = rivers.sample(originX + x, originZ + z, natural);
+                    int worldX = originX + x;
+                    int worldZ = originZ + z;
+                    int natural = naturalGroundY(worldX, worldZ);
+                    long column = sampleColumn(worldX, worldZ, natural);
                     int ground = TerrainColumn.groundY(column);
                     for (int y = ground + 1; y <= natural; y++) {
                         blocks.setRaw(x, y - minY, z, y <= TerrainColumn.waterY(column) ? water : null);
@@ -212,23 +273,6 @@ public final class AuramEngine implements AutoCloseable {
         }
     }
 
-    // Raw solids are continuous from the floor. Find the transition without walking
-    // through hundreds of air blocks over each column in a tall Overworld.
-    private int paintedGroundY(Hunk<NativeBlockState> blocks, int x, int z) {
-        int bottom = 0;
-        int top = height;
-        while (bottom < top) {
-            int y = (bottom + top) >>> 1;
-            NativeBlockState state = blocks.getRaw(x, y, z);
-            if (state != null && state.isSolid()) {
-                bottom = y + 1;
-            } else {
-                top = y;
-            }
-        }
-        return minY + bottom - 1;
-    }
-
     @Override
     public void close() {
         lifecycle.writeLock().lock();
@@ -237,6 +281,7 @@ public final class AuramEngine implements AutoCloseable {
                 // Keep services bound on an incomplete drain so Iris can retry its own shutdown.
                 engine.close();
                 closed = true;
+                camps = null;
                 platform.close();
             }
         } finally {

@@ -3,7 +3,10 @@ package art.arcane.iris.auram;
 import art.arcane.iris.auram.census.WorldgenCensus;
 import art.arcane.iris.auram.command.IrisCommands;
 import art.arcane.iris.auram.generator.AuramGenerators;
+import art.arcane.iris.auram.generator.IrisBiomeSource;
+import art.arcane.iris.auram.objects.IrisObjects;
 import art.arcane.iris.auram.probe.ChunkProbe;
+import art.arcane.iris.auram.structure.IrisCamp;
 import art.arcane.iris.auram.survey.BiomeSurvey;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -13,7 +16,11 @@ public final class AuramIris {
     public static final String MOD_ID = "irisworldgen";
 
     public AuramIris(FMLJavaModLoadingContext context) {
-        AuramGenerators.register(context.getModEventBus());
+        var modBus = context.getModEventBus();
+        AuramGenerators.register(modBus);
+        IrisBiomeSource.register(modBus);
+        IrisCamp.register(modBus);
+        IrisObjects.register(modBus);
         WorldgenCensus.register();
         ChunkProbe.register();
         BiomeSurvey.register();

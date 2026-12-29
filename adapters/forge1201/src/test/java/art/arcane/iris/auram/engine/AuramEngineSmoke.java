@@ -2,6 +2,7 @@ package art.arcane.iris.auram.engine;
 
 import art.arcane.iris.configuration.IrisSettings;
 import art.arcane.iris.generation.bake.ChunkBakeCache;
+import art.arcane.iris.generation.context.IrisContext;
 import art.arcane.iris.spi.IrisPlatforms;
 import art.arcane.iris.world.history.PackFlushSmoke;
 import com.google.gson.JsonParser;
@@ -64,6 +65,7 @@ public final class AuramEngineSmoke {
             require(original.equals(Files.readString(dimension)) && installedAt.equals(Files.getLastModifiedTime(dimension)),
                     "Reopened world replaced its pack");
             checkNegativeGround(world.resolve("submerged"), registries, height);
+            checkSavedV2(world.resolve("legacy"), registries, height);
             System.out.println("PASS height=" + height + " origin and terrain profiles repeated, incompatible pack rejected and preserved");
         } finally {
             try (var files = Files.walk(world)) {
@@ -89,13 +91,40 @@ public final class AuramEngineSmoke {
             }
         }
         try (var engine = AuramEngine.open(world, -123456789L, -64, height, height, access, Thread.currentThread())) {
-            checkChunk(engine, -6, -3, height);
+            checkChunk(engine, -6, -3, height, true);
             require(engine.groundY(-96, -48) < 0, "Expected submerged ground below Y 0");
         }
         require(!IrisPlatforms.isBound(), "Submerged world leaked platform");
     }
 
-    private static RegistryAccess vanillaRegistries() {
+    private static void checkSavedV2(Path world, RegistryAccess access, int height) throws Exception {
+        // Recreate the pre-cave pack in a disposable save, before the bundled v3 opens it.
+        Path pack = PilotPack.install(world.resolve("iris/packs"), -64, height, height);
+        Path file = pack.resolve("dimensions/auram.json");
+        var dimension = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        dimension.addProperty("version", 2);
+        dimension.addProperty("carvingEnabled", false);
+        dimension.remove("caves");
+        dimension.remove("caveLavaHeight");
+        Files.delete(pack.resolve("caves/noise/shared/shallow/sealed-tunnels.json"));
+        String saved = dimension.toString();
+        Files.writeString(file, saved);
+        var installedAt = Files.getLastModifiedTime(file);
+        try (var engine = open(world, access, 123456789L, height)) {
+            require("auram v2".equals(engine.dimensionLabel()), "upgraded saved dimension");
+            // AuramIris 5.2.1 engineSmoke17, same seed and chunk on both spans.
+            long expected = height == 384 ? 1132110883093994838L : -602616718904312490L;
+            require(checkChunk(engine, -1, -1, height, true) == expected, "v2 raw terrain changed");
+        }
+        require(Files.readString(file).equals(saved) && installedAt.equals(Files.getLastModifiedTime(file)),
+                "replaced the saved v2 pack");
+    }
+
+    public static AuramEngine open(Path world, RegistryAccess access, long seed, int height) {
+        return AuramEngine.open(world, seed, -64, height, height, access, Thread.currentThread());
+    }
+
+    public static RegistryAccess vanillaRegistries() {
         var lookup = VanillaRegistries.createLookup();
         var registries = new ArrayList<Registry<?>>();
         BuiltInRegistries.REGISTRY.forEach(registries::add);
@@ -161,13 +190,19 @@ public final class AuramEngineSmoke {
                 ChunkPos chunk = chunks.get(index);
                 int cx = chunk.x;
                 int cz = chunk.z;
-                hashes[index] = worker ? pool.submit(() -> checkChunk(engine, cx, cz, height)).get()
-                        : checkChunk(engine, cx, cz, height);
+                hashes[index] = worker ? pool.submit(() -> checkChunk(engine, cx, cz, height, false)).get()
+                        : checkChunk(engine, cx, cz, height, true);
             }
         }
         try {
             engine.groundY(0, 0);
             throw new AssertionError("groundY accepted a closed engine");
+        } catch (IllegalStateException expected) {
+            require(expected.getMessage().contains("closed"), "Wrong closed-engine failure: " + expected);
+        }
+        try {
+            engine.caveMask(0, 0);
+            throw new AssertionError("caveMask accepted a closed engine");
         } catch (IllegalStateException expected) {
             require(expected.getMessage().contains("closed"), "Wrong closed-engine failure: " + expected);
         }
@@ -177,7 +212,7 @@ public final class AuramEngineSmoke {
     }
 
     private static void checkInspection(AuramEngine engine, int x, int z, String region, String profile) {
-        require("auram v2".equals(engine.dimensionLabel()), "wrong loaded dimension");
+        require("auram v3".equals(engine.dimensionLabel()), "wrong loaded dimension");
         long before = engine.column(x, z);
         var sample = engine.inspect(x, z);
         require(sample != null && profile.equals(sample.profile()), "wrong surface profile: " + sample);
@@ -187,22 +222,32 @@ public final class AuramEngineSmoke {
         require(!ChunkBakeCache.inSparseScope(), "inspection leaked sparse scope");
     }
 
-    private static long checkChunk(AuramEngine engine, int cx, int cz, int height) {
+    private static long checkChunk(AuramEngine engine, int cx, int cz, int height, boolean queryFirst) {
         var registry = IrisPlatforms.get().registries();
         long hash = 1;
         int low = Integer.MAX_VALUE;
         int high = Integer.MIN_VALUE;
         int[] before = sampleGrounds(engine, cx, cz);
+        // Reverse-order restarts fill first, so a speculative mask cannot hide an order dependency.
+        var mask = queryFirst ? engine.caveMask(cx, cz) : null;
         AuramEngine.Terrain terrain = engine.generate(cx, cz);
+        if (!queryFirst) mask = engine.caveMask(cx, cz);
+        require(IrisContext.get() == null && !ChunkBakeCache.inSparseScope(), "cave query leaked context");
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
                 int index = x * 16 + z;
                 require(terrain.block(x, -64, z).equals("minecraft:stone"), "Missing raw stone floor");
                 require(terrain.block(x, height - 65, z).equals("minecraft:air"), "Missing sky");
                 int ground = -64;
+                int highestOpening = -65;
                 for (int y = -64; y < height - 64; y++) {
                     var state = registry.decodeBlockState(terrain.block(x, y, z));
-                    String expected = y <= before[index] ? "minecraft:stone"
+                    boolean opening = mask.contains(x, y, z);
+                    if (opening) {
+                        require(y >= -52 && y <= -16 && y < before[index], "unsealed or out-of-band cave");
+                        highestOpening = y;
+                    }
+                    String expected = opening ? "minecraft:cave_air" : y <= before[index] ? "minecraft:stone"
                             : y <= 62 ? "minecraft:water[level=0]" : "minecraft:air";
                     if (!state.key().equals(expected)) {
                         throw new AssertionError("Raw column mismatch in chunk " + cx + "," + cz
@@ -216,6 +261,13 @@ public final class AuramEngineSmoke {
                 }
                 int blockX = (cx << 4) + x;
                 int blockZ = (cz << 4) + z;
+                if (highestOpening > -65) {
+                    // Include neighbors across signed chunk edges. Their water starts one above the bed.
+                    require(highestOpening <= engine.groundY(blockX - 1, blockZ)
+                            && highestOpening <= engine.groundY(blockX + 1, blockZ)
+                            && highestOpening <= engine.groundY(blockX, blockZ - 1)
+                            && highestOpening <= engine.groundY(blockX, blockZ + 1), "cave exposed to water");
+                }
                 int after = engine.groundY(blockX, blockZ);
                 require(before[index] == ground && after == ground, "groundY mismatch at " + blockX + "," + blockZ
                         + " height=" + height + " before=" + before[index] + " after=" + after + " occupied=" + ground);

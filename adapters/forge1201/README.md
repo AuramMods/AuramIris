@@ -1,17 +1,37 @@
-# AuramIris 5.2.1 for Forge 47.4.10
+# AuramIris 5.2.2 for Forge 47.4.10
 
-**Auram Iris is an opt-in Overworld for new saves.** Use Minecraft 1.20.1 and Java 17. Install `AuramIris-5.2.1.jar` and `AuramTerrain-1.0.4.jar` together in `mods/` on the client and server. Remove older copies of these two mods and keep the rest of the Auram pack, including AuramAtlas.
+**Normal remains the default.** Auram Iris is an opt-in Overworld for new Auram saves on Minecraft 1.20.1 and Java 17. Install `AuramIris-5.2.2.jar` and `AuramTerrain-1.0.5.jar` together on the client and server. Replace older copies in `mods/` and keep the rest of the pack, including AuramCore and AuramAtlas. This adapter has no Studio editor.
 
 ## Start a fresh world
 
 * In Create New World, choose **Auram Iris** as the world type.
 * On a dedicated server, choose an unused `level-name` and set `level-type=irisworldgen:auram` in `server.properties` before the first start.
 
-Normal and Superflat remain separate choices. The Nether, End and Witchery's Dream keep their own generators.
+Superflat remains a separate choice. The Nether, End and Witchery's Dream keep their own generators.
 
-On first load Iris installs the bundled terrain data in `<save>/iris/packs/auram/` with the live Overworld bounds and logical height. **Keep this directory with the save.** Iris reuses it and rejects mismatched bounds, logical height or water level. The save records the generator selection (`irisworldgen:iris`, dimension `auram`). Data packs and mods supply the biome source and noise settings on each load, so changes can affect new chunks.
+The save records `irisworldgen:iris`, dimension `auram` and `habitat_version` 1. On first load Iris installs pack version 3 in `<save>/iris/packs/auram/` with the live Overworld bounds and logical height. **Keep that directory with the save.** Iris reuses it and rejects mismatched bounds, logical height or water level. Mods and data packs supply the underlying biome source and noise settings on each load, so changes can affect new chunks.
 
-AuramIris 5.0.0 with AuramTerrain 1.0.1 used a fixed plains biome. AuramIris 5.1.0 with AuramTerrain 1.0.2 added native biome selection to the earlier low hills and standing water. Changing `level-type` or updating the jars does not migrate those saves. Start fresh to get the 5.2.0 terrain pack and coastal channels. AuramIris 5.2.1 keeps that terrain pack unchanged.
+Updating jars or changing `level-type` does not migrate a world. Older Iris saves lack the habitat marker and retain their installed data, including version 2 from 5.2.0 and 5.2.1. Start fresh for the three habitats, camp and sealed tunnels.
+
+## Find the new habitats and camp
+
+In the Auram Iris Overworld, use Minecraft's locate commands with cheats enabled or the appropriate operator permission.
+
+| Command | What to look for |
+| --- | --- |
+| `/locate biome irisworldgen:temperate_plains` | Open ground, broad field oaks, boulder nests and exposed rock |
+| `/locate biome irisworldgen:osaka_violet_forest` | Upright and leaning wisterias with hanging foliage and cherry accents |
+| `/locate biome irisworldgen:calcite_peaks` | Chalk needles and lower outcrops on suitable mountain shelves |
+| `/locate structure irisworldgen:plains_camp` | Tents, paths, a campfire and loot containers in Temperate Plains or ordinary plains |
+
+Searches have a limited range. A biome result identifies terrain to explore. Nearby trees and rocks depend on clearance, ground support, slopes and competing features. Camps use Minecraft structure starts with random spread and can reject wet, steep or unsuitable sites. The command targets a start, so inspect the surrounding area for its pieces.
+
+## Check whether Iris is running
+
+Use `/iris` or `/iris help` for help. Players can use these read-only commands without cheats.
+
+* `/iris status` shows the Iris version, active generator and pack biome source for the current dimension. In an active Iris Overworld it also shows the loaded Iris dimension and pack version. This works from the console too.
+* `/iris here` shows your Iris region and surface profile, the raw bed, standing water and wet channel flag, then the Minecraft biome at your feet. The profile describes the terrain before channel cuts. The raw heights include those cuts and precede native generation. If the biome falls in an unloaded chunk, the command reports it as unavailable.
 
 ## What generates the Overworld
 
@@ -19,18 +39,13 @@ AuramIris 5.0.0 with AuramTerrain 1.0.1 used a fixed plains biome. AuramIris 5.1
 
 **Coastal channels.** The adapter searches nearby terrain for a route from inland ground at Y 68–84 to a sea floor at Y 52 or below. Where it finds a suitable route, it lowers the ground to form a pool, a widening channel and sloping banks. Water stays level at Y 62. Some coasts have no channels, and the local search does not model mountain streams, waterfalls or a global drainage network. Only newly cut, wet channel beds count as channels. Pools and unchanged sea floors do not.
 
-**Biomes.** AuramTerrain connects the Iris generator to the Overworld biome source and noise settings. It uses Iris ground height for preliminary surface queries. It also adjusts climate inputs using ground height, water depth and the wet channel flag while retaining native temperature and humidity. The live source selects biomes, including contributions from TerraBlender regions such as Biomes O' Plenty and from Blueprint modifiers. Iris terrain profiles describe shapes. They do not assign Minecraft biome IDs or guarantee a river biome along every channel.
+**Biomes.** AuramTerrain adjusts climate inputs using Iris ground height, water depth and wet channels while retaining native temperature and humidity. The live source, including TerraBlender and Blueprint contributions, chooses first. Only parts of dry vanilla plains, forest and stony peaks qualify for Temperate Plains, Osaka Violet Forest and Calcite Peaks respectively. Iris checks the host at ground level, terrain profile, height and regional variation. It leaves modded winners and biomes deeper than two four-block cells below the ground cell alone. A channel does not guarantee a river biome.
 
-**Materials and structures.** With large ore veins enabled, the fill step applies Minecraft's vein rule to eligible default solids from Y −60 through −8 for iron and Y 0 through 50 for copper. Minecraft's native generation stages handle bedrock and surface materials, carvers, biome features including ordinary ores, and structures. These stages can change the raw terrain. A registered biome or eligible feature is no guarantee of placement.
+**Compatibility.** The three biome definitions start from vanilla 1.20.1 spawn, carver and feature lists with Iris climate and colors. The Iris object feature takes the tree slot on plains and in forest and adds rock formations on peaks. Modifiers and biome tags still apply. Rules tied to exact vanilla IDs can miss these new biomes, including some structure, spawn and ore rules. The pack also includes [Terralith 2.5.4](https://modrinth.com/datapack/terralith) by Stardust Labs. The Iris definitions have no required Terralith features and leave its structure tags alone.
 
-The bundled terrain settings adapt IrisDimensions Overworld 4024. See the [terrain credit](src/main/resources/META-INF/auramiris/NOTICE.txt) and [public domain dedication](src/main/resources/META-INF/auramiris/IrisDimensions-license.md).
+**Caves and materials.** Iris adds one dry sealed-tunnel profile 12–48 blocks above the world floor (Y −52 to −16 at minimum Y −64). It adds no lava. The raw column query includes these openings before vein placement. With large veins enabled, Minecraft's vein rule applies to eligible solids at Y −60 through −8 for iron and Y 0 through 50 for copper. Native surface rules, carvers, ores, features and structures can change the result, including opening tunnels to fluids.
 
-## Check whether Iris is running
-
-Use `/iris` for help. Players can use these read-only commands without cheats.
-
-* `/iris status` shows the Iris version, active generator and pack biome source for the current dimension. In an active Iris Overworld it also shows the loaded Iris dimension and pack version. This works from the console too.
-* `/iris here` shows your Iris region and surface profile, the raw bed, standing water and wet channel flag, then the Minecraft biome at your feet. The profile describes the terrain before channel cuts. The raw heights include those cuts and precede native generation. If the biome falls in an unloaded chunk, the command reports it as unavailable.
+The adapter uses selected [IrisDimensions Overworld 4024 data](src/main/resources/META-INF/auramiris/NOTICE.txt) and a [baked atlas of 66 surface shapes](tools/objects/README.md). See the [public domain dedication](src/main/resources/META-INF/auramiris/IrisDimensions-license.md).
 
 ## Inspect a test world
 
@@ -57,9 +72,9 @@ Run the adapter wrapper from `adapters/forge1201` with JDK 21 and make JDK 25 av
 ./gradlew clean build
 ```
 
-The build writes `build/libs/AuramIris-5.2.1.jar` without installing it. The jar includes the required compatibility code. No separate JVM agent or JVMDowngrader installation is required at runtime.
+The build writes `build/libs/AuramIris-5.2.2.jar` without installing it. The jar includes the required compatibility code. No separate JVM agent or JVMDowngrader installation is required at runtime.
 
-The adapter uses Gradle 8, ForgeGradle 6 and Java 17 compiler APIs. Its `stageIris` task runs the root Gradle 9 wrapper on JDK 25 with `-PirisRuntimeJava=21` and `-PirisVersion=5.2.1`. This keeps the staged core, SPI and engine version aligned with the adapter while leaving the root default alone. The init script compiles the embedded agent for Java 17 and stages the verified core, SPI, VolmLib stamp and selected dependencies. For a separate adapter copy, pass `-PirisRoot=/absolute/path/to/AuramIris`.
+The adapter uses Gradle 8, ForgeGradle 6 and Java 17 compiler APIs. Its `stageIris` task runs the root Gradle 9 wrapper on JDK 25 with `-PirisRuntimeJava=21` and `-PirisVersion=5.2.2`. This keeps the staged core, SPI and engine version aligned with the adapter while leaving the root default alone. The init script compiles the embedded agent for Java 17 and stages the verified core, SPI, VolmLib stamp and selected dependencies. For a separate adapter copy, pass `-PirisRoot=/absolute/path/to/AuramIris`.
 
 Shadow merges the libraries and ForgeGradle reobfuscates that intermediate jar. `java17Mod` then uses JVMDowngrader 2.0.1 and its matching `downgraded-17` provider to convert the merged bytecode and shade only the required API methods under `art.arcane.iris.auram.internal.compat`. The converter reads Iris and Forge compile classpaths to resolve optional type hierarchies. Only the selected runtime libraries are bundled.
 

@@ -1,6 +1,7 @@
 package art.arcane.iris.auram.generator;
 
 import art.arcane.iris.auram.engine.AuramEngine;
+import art.arcane.iris.auram.engine.CampPlanner;
 import art.arcane.iris.auram.engine.TerrainColumn;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
@@ -10,15 +11,19 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.IntBinaryOperator;
 import java.util.function.LongBinaryOperator;
+import java.util.function.LongFunction;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.level.ServerLevel;
@@ -45,7 +50,7 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 
 /** Iris supplies raw terrain. The native noise generator owns biomes, surface, carvers and decoration. */
 public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
-        implements UnaryOperator<NoiseBasedChunkGenerator>, IntBinaryOperator, LongBinaryOperator,
+        implements UnaryOperator<NoiseBasedChunkGenerator>, LongFunction<BiomeSource>, IntBinaryOperator, LongBinaryOperator,
         Consumer<BiFunction<RandomState, ChunkPos, NoiseChunk.BlockStateFiller>>, AutoCloseable {
     private static final Codec<String> DIMENSION = ExtraCodecs.validate(Codec.STRING, key ->
             key.equals("auram") ? DataResult.success(key) : DataResult.error(() -> "Unknown Iris dimension: " + key));
@@ -53,21 +58,42 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
     // Persist the selection only. Start with the normal Overworld inputs when no datapack stem overrides them.
     public static final Codec<IrisChunkGenerator> IRIS_CODEC = RecordCodecBuilder.create(instance -> instance.group(
             DIMENSION.fieldOf("dimension").forGetter(generator -> "auram"),
+            Codec.INT.optionalFieldOf("habitat_version", 0)
+                    .flatXmap(version -> version == 0 || version == 1 ? DataResult.success(version)
+                            : DataResult.error(() -> "Unsupported Iris habitat version: " + version), DataResult::success)
+                    .forGetter(generator -> generator.habitats == null ? 0 : 1),
+            RegistryOps.retrieveGetter(Registries.BIOME),
             RegistryOps.retrieveElement(MultiNoiseBiomeSourceParameterLists.OVERWORLD),
             RegistryOps.retrieveElement(NoiseGeneratorSettings.OVERWORLD)
-    ).apply(instance, (key, parameters, settings) ->
-            new IrisChunkGenerator(MultiNoiseBiomeSource.createFromPreset(parameters), settings)));
+    ).apply(instance, (key, version, biomes, parameters, settings) ->
+            new IrisChunkGenerator(MultiNoiseBiomeSource.createFromPreset(parameters), settings,
+                    version == 1 ? IrisBiomeSource.Habitats.resolve(biomes) : null, false)));
 
     private static final int VEIN_MIN_Y = -60;
     private static final int VEIN_MAX_Y = 50;
 
-    private final IrisTerrain terrain = new IrisTerrain();
+    // Inclusive local Y bounds of the bundled sealed-tunnels profile.
+    private static final int CAVE_MIN = 12;
+    private static final int CAVE_MAX = 48;
+
+    // Only the selected Overworld is baked. Keep its decoded references separate from the runtime wrapper.
+    private final IrisBiomeSource.Habitats habitats;
+    private final boolean baked;
+    private volatile boolean closed;
+    private IrisBiomeSource runtimeSource;
+
+    // Drain all terrain queries before releasing the engine and its caches.
+    private final ReentrantReadWriteLock queries = new ReentrantReadWriteLock();
+    private final IrisTerrain terrain = new IrisTerrain(queries.readLock());
     // Structure queries often inspect many columns in one chunk. A 4x4x4 grid holds about 17 KiB.
     private final Cache<ChunkPos, ColumnVeins> columnVeins = CacheBuilder.newBuilder().maximumSize(32).build();
     private volatile BiFunction<RandomState, ChunkPos, NoiseChunk.BlockStateFiller> veinFactory;
 
-    private IrisChunkGenerator(BiomeSource source, Holder<NoiseGeneratorSettings> settings) {
+    private IrisChunkGenerator(BiomeSource source, Holder<NoiseGeneratorSettings> settings,
+                               IrisBiomeSource.Habitats habitats, boolean baked) {
         super(source, settings);
+        this.habitats = habitats;
+        this.baked = baked;
     }
 
     @Override
@@ -78,7 +104,28 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
     // AuramTerrain calls this after dimension bake, before startup modifiers edit the live generator.
     @Override
     public IrisChunkGenerator apply(NoiseBasedChunkGenerator base) {
-        return new IrisChunkGenerator(base.getBiomeSource(), base.generatorSettings());
+        return new IrisChunkGenerator(base.getBiomeSource(), base.generatorSettings(), habitats, true);
+    }
+
+    public boolean irisHabitatsEnabled() {
+        return baked && habitats != null && !closed;
+    }
+
+    // AuramTerrain installs this result at createState, after startup modifiers replace the source.
+    // The sampler uses the bound world's engine seed once LevelEvent.Load has run.
+    @Override
+    public synchronized BiomeSource apply(long seed) {
+        if (!irisHabitatsEnabled()) {
+            return getBiomeSource();
+        }
+        if (runtimeSource == null) {
+            runtimeSource = new IrisBiomeSource(getBiomeSource(), habitats, terrain::habitat);
+        }
+        return runtimeSource;
+    }
+
+    public Optional<CampPlanner.Plan> planCamp(int x, int z, long layoutSeed, CampPlanner.Habitat habitat) {
+        return irisHabitatsEnabled() ? terrain.planCamp(x, z, layoutSeed, this, habitat) : Optional.empty();
     }
 
     // The paired AuramTerrain bake hook installs this on the new live instance only.
@@ -90,39 +137,96 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
         veinFactory = Objects.requireNonNull(factory);
     }
 
-    void bind(ServerLevel level) {
+    synchronized void bind(ServerLevel level) {
+        if (closed) {
+            throw new IllegalStateException("Iris generator is closed");
+        }
         terrain.bind(level);
     }
 
     public String dimensionLabel() {
-        return terrain.dimensionLabel();
+        queries.readLock().lock();
+        try {
+            return terrain.dimensionLabel();
+        } finally {
+            queries.readLock().unlock();
+        }
     }
 
     public AuramEngine.Inspection inspect(int x, int z) {
-        return terrain.inspect(x, z);
+        queries.readLock().lock();
+        try {
+            return terrain.inspect(x, z);
+        } finally {
+            queries.readLock().unlock();
+        }
     }
 
     @Override
     public void close() {
-        columnVeins.invalidateAll();
-        terrain.close();
+        queries.writeLock().lock();
+        try {
+            synchronized (this) {
+                closed = true;
+                if (runtimeSource != null) {
+                    runtimeSource.close();
+                    runtimeSource = null;
+                }
+            }
+            columnVeins.invalidateAll();
+            terrain.close();
+        } finally {
+            queries.writeLock().unlock();
+        }
     }
 
     /** Highest occupied solid block at exact block coordinates, for native preliminary surface queries. */
     @Override
     public int applyAsInt(int x, int z) {
-        return TerrainColumn.groundY(terrain.column(x, z));
+        queries.readLock().lock();
+        try {
+            return TerrainColumn.groundY(terrain.column(x, z));
+        } finally {
+            queries.readLock().unlock();
+        }
     }
 
     /** Packed v1 column for AuramTerrain climate, at signed block coordinates. */
     @Override
     public long applyAsLong(long x, long z) {
-        return terrain.column(Math.toIntExact(x), Math.toIntExact(z));
+        queries.readLock().lock();
+        try {
+            return terrain.column(Math.toIntExact(x), Math.toIntExact(z));
+        } finally {
+            queries.readLock().unlock();
+        }
     }
 
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level, RandomState random) {
-        return firstFreeY(terrain.column(x, z), type, level);
+        queries.readLock().lock();
+        try {
+            long sample = terrain.column(x, z);
+            int firstFree = firstFreeY(sample, type, level);
+            int y = firstFree - 1;
+            // Only a clipped ceiling below the sealed roof can expose an opening.
+            if (firstFree == level.getMinBuildHeight() || y >= TerrainColumn.groundY(sample)
+                    || y < getMinY() + CAVE_MIN || y > getMinY() + CAVE_MAX) {
+                return firstFree;
+            }
+
+            int bottom = Math.max(getMinY(), level.getMinBuildHeight());
+            // Native veins replace solid stone with other solids, so only the openings matter here.
+            NoiseColumn clipped = beforeVeins(x, z, level, bottom, firstFree);
+            for (; y >= bottom; y--) {
+                if (type.isOpaque().test(clipped.getBlock(y))) {
+                    return y + 1;
+                }
+            }
+            return level.getMinBuildHeight();
+        } finally {
+            queries.readLock().unlock();
+        }
     }
 
     int firstFreeY(long column, Heightmap.Types type, LevelHeightAccessor level) {
@@ -138,13 +242,46 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor level, RandomState random) {
         int bottom = Math.max(getMinY(), level.getMinBuildHeight());
         int top = Math.min(getMinY() + getGenDepth(), level.getMaxBuildHeight());
-        NoiseColumn result = rawColumn(terrain.column(x, z), level, bottom, top);
-        applyColumnVeins(result, x, z, bottom, top, random);
+        queries.readLock().lock();
+        try {
+            NoiseColumn result = beforeVeins(x, z, level, bottom, top);
+            applyColumnVeins(result, x, z, bottom, top, random);
+            return result;
+        } finally {
+            queries.readLock().unlock();
+        }
+    }
+
+    // Always return a fresh mutable column. Neither cached representation includes native veins.
+    private NoiseColumn beforeVeins(int x, int z, LevelHeightAccessor level, int bottom, int top) {
+        var snapshot = terrain.cachedChunk(x >> 4, z >> 4);
+        if (snapshot != null) {
+            int min = level.getMinBuildHeight();
+            BlockState[] states = new BlockState[level.getHeight()];
+            Arrays.fill(states, Blocks.AIR.defaultBlockState());
+            for (int y = bottom; y < top; y++) {
+                states[y - min] = snapshot.block(x & 15, y, z & 15);
+            }
+            return new NoiseColumn(min, states);
+        }
+
+        long sample = terrain.column(x, z);
+        NoiseColumn result = rawColumn(sample, level, bottom, top);
+        int start = Math.max(bottom, getMinY() + CAVE_MIN);
+        int stoneEnd = Math.min(top, TerrainColumn.groundY(sample) + 1);
+        int end = Math.min(stoneEnd, getMinY() + CAVE_MAX + 1);
+        if (start < end) {
+            var mask = terrain.caveMask(x >> 4, z >> 4);
+            for (int y = start; y < end; y++) {
+                if (mask.contains(x & 15, y, z & 15)) {
+                    result.setBlock(y, Blocks.CAVE_AIR.defaultBlockState());
+                }
+            }
+        }
         return result;
     }
 
-    // The bundled pack paints contiguous stone, source water and air before native veins.
-    // A structure probe needs just these runs, even if NOISE hasn't generated the chunk yet.
+    // The bundled pack starts with stone, source water and air before Iris carving and native veins.
     static NoiseColumn rawColumn(long sample, LevelHeightAccessor level, int bottom, int top) {
         int min = level.getMinBuildHeight();
         BlockState[] column = new BlockState[level.getHeight()];

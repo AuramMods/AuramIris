@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "irisworldgen:temperate_plains",
+    "minecraft:plains"
+  ]
+}

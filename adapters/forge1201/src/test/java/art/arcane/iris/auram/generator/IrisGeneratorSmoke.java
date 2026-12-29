@@ -29,7 +29,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 
 /** Standalone smoke with Forge's non-final NoiseBasedChunkGenerator and official-name vanilla registries. */
 public final class IrisGeneratorSmoke {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var registries = VanillaRegistries.createLookup();
@@ -74,6 +74,7 @@ public final class IrisGeneratorSmoke {
         checkUnbound(live);
         checkColumns();
         checkCache();
+        CaveColumnsSmoke.run(selected, base, noise);
         System.out.println("Iris generator codec, native inputs, scalar cache and clipped heights passed");
     }
 
@@ -88,7 +89,7 @@ public final class IrisGeneratorSmoke {
                     require(point.blockX() >> 4 == pos.x && point.blockZ() >> 4 == pos.z, "wrong chunk");
                     int y = point.blockY();
                     require((y >= -60 && y <= -8) || (y >= 0 && y <= 50), "outside vein bands");
-                    require(y != 0, "sampled water");
+                    require(y != 0 && y != -28, "sampled water or cave air");
                     if (y != -39) return null;
                     return (random == first ? Blocks.RAW_IRON_BLOCK : Blocks.TUFF).defaultBlockState();
                 } finally {
@@ -99,10 +100,12 @@ public final class IrisGeneratorSmoke {
         var raw = new BlockState[128];
         Arrays.fill(raw, Blocks.STONE.defaultBlockState());
         raw[64] = Blocks.WATER.defaultBlockState();
+        raw[64 - 28] = Blocks.CAVE_AIR.defaultBlockState();
         IntStream.range(0, 256).parallel().forEach(i -> {
             var column = new NoiseColumn(-64, raw.clone());
             live.applyColumnVeins(column, -16432 + (i & 15), -16512 + (i >> 4), -64, 64, first);
             require(column.getBlock(-39).is(Blocks.RAW_IRON_BLOCK), "missing column vein");
+            require(column.getBlock(-28).is(Blocks.CAVE_AIR), "filled a cave with ore");
             require(column.getBlock(-38).is(Blocks.STONE) && column.getBlock(0).is(Blocks.WATER), "lost raw material");
         });
         require(builds.get() == 1, "rebuilt one chunk's vein grids");

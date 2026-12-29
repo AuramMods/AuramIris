@@ -1,0 +1,109 @@
+{
+  "maxSizeChunks": 5,
+  "layout": {
+    "decay": [
+      0,
+      0.5
+    ],
+    "site": {
+      "pattern": "SCATTER",
+      "count": [
+        6,
+        15
+      ],
+      "spacing": 2,
+      "radius": [
+        15,
+        19
+      ],
+      "maxSlope": 0.35,
+      "facing": "CENTER",
+      "objects": [
+        {
+          "place": [
+            "procedural/sites/camp/camp-tent"
+          ],
+          "weight": 3,
+          "min": 3,
+          "max": 5
+        },
+        {
+          "place": [
+            "procedural/sites/camp/camp-stores"
+          ],
+          "weight": 2,
+          "max": 3
+        },
+        {
+          "place": [
+            "procedural/sites/camp/camp-chest"
+          ],
+          "min": 1,
+          "max": 1
+        },
+        {
+          "place": [
+            "procedural/sites/camp/camp-cookpot"
+          ],
+          "min": 1,
+          "max": 1
+        },
+        {
+          "place": [
+            "procedural/sites/camp/camp-table"
+          ],
+          "min": 1,
+          "max": 1
+        },
+        {
+          "place": [
+            "procedural/sites/camp/camp-woodpile"
+          ],
+          "max": 1
+        },
+        {
+          "place": [
+            "procedural/sites/camp/camp-cart"
+          ],
+          "min": 1,
+          "max": 1
+        },
+        {
+          "place": [
+            "procedural/sites/camp/camp-rack"
+          ],
+          "max": 1
+        },
+        {
+          "place": [
+            "procedural/sites/camp/camp-targets"
+          ],
+          "max": 1
+        }
+      ],
+      "center": [
+        {
+          "place": [
+            "procedural/sites/camp/campfire"
+          ]
+        }
+      ],
+      "path": {
+        "style": {
+          "style": "STATIC"
+        },
+        "palette": [
+          {
+            "block": "minecraft:dirt_path",
+            "weight": 3
+          },
+          {
+            "block": "minecraft:coarse_dirt",
+            "weight": 2
+          }
+        ]
+      },
+      "pathWidth": 2
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "#irisworldgen:overworld_ores",
+    "minecraft:ore_emerald"
+  ]
+}

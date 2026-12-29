@@ -1,6 +1,8 @@
 package art.arcane.iris.auram.generator;
 
 import art.arcane.iris.auram.engine.AuramEngine;
+import art.arcane.iris.auram.engine.CampPlanner;
+import art.arcane.iris.generation.mantle.AuramCaveMask;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.nio.file.Path;
@@ -8,7 +10,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.locks.Lock;
+import java.util.function.LongBinaryOperator;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
@@ -22,6 +27,7 @@ import net.minecraft.world.level.storage.LevelResource;
 final class IrisTerrain implements AutoCloseable {
     // At most 24 MiB of compressed block references (64 vanilla or 22 tall chunks).
     private static final int CACHE_LAYERS = 64 * 384;
+    private static final int MASK_CAPACITY = 32;
     private static final int MAX_STATES = 4096;
     private final Map<Long, Snapshot> chunks = Collections.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
         @Override
@@ -29,13 +35,25 @@ final class IrisTerrain implements AutoCloseable {
             return size() > capacity;
         }
     });
+    private final Map<Long, AuramCaveMask> caveMasks = Collections.synchronizedMap(
+            new LinkedHashMap<>(MASK_CAPACITY, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Long, AuramCaveMask> eldest) {
+                    return size() > MASK_CAPACITY;
+                }
+            });
     private final Map<String, BlockState> palette = new HashMap<>();
+    private final Lock queries;
     private int minY;
     private int height;
     private int capacity;
-    private AuramEngine engine;
+    private volatile AuramEngine engine;
     private volatile ColumnCache columns;
     private HolderLookup<Block> registry;
+
+    IrisTerrain(Lock queries) {
+        this.queries = queries;
+    }
 
     synchronized void bind(ServerLevel level) {
         if (engine != null) {
@@ -46,8 +64,31 @@ final class IrisTerrain implements AutoCloseable {
         minY = level.getMinBuildHeight();
         height = level.getHeight();
         capacity = Math.max(1, CACHE_LAYERS / height);
-        engine = AuramEngine.open(world, level.getSeed(), minY, height, level.dimensionType().logicalHeight());
-        columns = new ColumnCache(engine::column);
+        AuramEngine opened = AuramEngine.open(world, level.getSeed(), minY, height, level.dimensionType().logicalHeight());
+        columns = new ColumnCache(opened::column);
+        engine = opened;
+    }
+
+    // The biome wrapper exists before LevelEvent.Load. An unbound sample leaves the native winner intact.
+    AuramEngine.HabitatSample habitat(int x, int z) {
+        queries.lock();
+        try {
+            AuramEngine active = engine;
+            return active == null ? null : active.habitat(x, z, column(x, z));
+        } finally {
+            queries.unlock();
+        }
+    }
+
+    Optional<CampPlanner.Plan> planCamp(int x, int z, long layoutSeed, LongBinaryOperator packedColumns,
+                                        CampPlanner.Habitat habitat) {
+        queries.lock();
+        try {
+            AuramEngine active = engine;
+            return active == null ? Optional.empty() : active.planCamp(x, z, layoutSeed, packedColumns, habitat);
+        } finally {
+            queries.unlock();
+        }
     }
 
     // Command reads run on the server thread, like bind and close. Never start a decoded preset.
@@ -94,6 +135,27 @@ final class IrisTerrain implements AutoCloseable {
             samples.set(slot, new Sample(x, z, column));
             return column;
         }
+    }
+
+    // The generator drains interior queries before close. Never hold a map lock across Iris.
+    AuramCaveMask caveMask(int chunkX, int chunkZ) {
+        AuramEngine active = engine;
+        if (active == null) {
+            throw new IllegalStateException("Iris terrain requested outside the Overworld lifetime");
+        }
+        long key = ChunkPos.asLong(chunkX, chunkZ);
+        AuramCaveMask cached = caveMasks.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        AuramCaveMask sampled = active.caveMask(chunkX, chunkZ);
+        AuramCaveMask prior = caveMasks.putIfAbsent(key, sampled);
+        return prior != null ? prior : sampled;
+    }
+
+    // Structure queries may reuse a completed snapshot, but must never start generation.
+    Snapshot cachedChunk(int chunkX, int chunkZ) {
+        return chunks.get(ChunkPos.asLong(chunkX, chunkZ));
     }
 
     Snapshot chunk(int chunkX, int chunkZ) {
@@ -174,6 +236,7 @@ final class IrisTerrain implements AutoCloseable {
     public synchronized void close() {
         columns = null;
         chunks.clear();
+        caveMasks.clear();
         palette.clear();
         registry = null;
         if (engine != null) {

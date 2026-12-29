@@ -1,3 +1,6 @@
 {
-  "generator.irisworldgen.auram": "Auram Iris"
+  "generator.irisworldgen.auram": "Auram Iris",
+  "biome.irisworldgen.temperate_plains": "Temperate Plains",
+  "biome.irisworldgen.osaka_violet_forest": "Osaka Violet Forest",
+  "biome.irisworldgen.calcite_peaks": "Calcite Peaks"
 }

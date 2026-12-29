@@ -4,7 +4,7 @@ The mod contains modified Iris and VolmLib code under GPLv3 and a relocated subs
 
 ## Prepare a release
 
-Pair **AuramIris 5.2.1** with **AuramTerrain 1.0.4**. Use both with the [opt-in preset on a fresh world](../README.md#start-a-fresh-world). This companion covers the AuramIris repository and its bundled dependencies. AuramTerrain is a separate mod. Record its release and source revision alongside the pair. Keep the 5.0.0, 5.1.0 and 5.2.0 companions with their original binaries.
+Pair **AuramIris 5.2.2** with **AuramTerrain 1.0.5**. Use both with the [opt-in preset on a fresh world](../README.md#start-a-fresh-world). This companion covers the AuramIris repository and its bundled dependencies. AuramTerrain is a separate mod. Record its release and source revision alongside the pair. Keep earlier source companions with their original binaries.
 
 Use a clean checkout of the **exact commit** used for the jar, including the Java 17 build, these notices, the packaging script and both input lists. Run from the AuramIris repository root. Use JDK 21 with JDK 25 discoverable, Git, Python 3.9+, curl, unzip and shasum. Keep any local VolmLib checkout out of the build. The nested Gradle process reads the environment setting below. Run the preparation and verification commands in the same shell.
 
@@ -14,19 +14,19 @@ rev=$(git rev-parse HEAD)
 adapter=adapters/forge1201
 export ORG_GRADLE_PROJECT_useLocalVolmLib=false
 (cd "$adapter" && ./gradlew clean build)
-mod="$adapter/build/libs/AuramIris-5.2.1.jar"
-src="$adapter/build/libs/AuramIris-5.2.1-$rev-sources.zip"
+mod="$adapter/build/libs/AuramIris-5.2.2.jar"
+src="$adapter/build/libs/AuramIris-5.2.2-$rev-sources.zip"
 python3 "$adapter/tools/package_sources.py" "$rev" "$src"
 shasum -a 256 "$mod" "$src"
 ```
 
-The adapter sets its own version and passes `-PirisVersion=5.2.1` to the nested build. Use that adapter version for both filenames.
+The adapter sets its own version and passes `-PirisVersion=5.2.2` to the nested build. Use that adapter version for both filenames.
 
-To include the [Java 17 regression suite](../README.md#java-17-regression), add `engineSmoke17 -PvanillaJar=/absolute/path/to/official-name-1.20.1.jar` to the Gradle command above. The suite runs seven test programs, including checks for `/iris` command access, terrain inspection and biome lookup in loaded chunks.
+To include the [Java 17 regression suite](../README.md#java-17-regression), add `engineSmoke17 -PvanillaJar=/absolute/path/to/official-name-1.20.1.jar` to the Gradle command above. The suite includes checks for `/iris` command access, terrain inspection and biome lookup in loaded chunks.
 
 The packaging script takes the requested revision and output path directly and writes a new ZIP. It exports Git blobs with the original modes, a fixed timestamp and no compression. It skips the separate Studio editor submodule, which this adapter does not build. It uses the source lock beside the running script. Any change to that lock, the packager or the build must be committed before producing the pair. Working tree edits, generated files and Git metadata are outside the export. Keep the full revision and both SHA-256 values with the release.
 
-Check the actual inputs and the final jar before copying them anywhere. The last input in the checksum list is the Java API that the converter copies to its task directory. Compare the full staging directory inventory too. Only core and SPI are built locally among its jars. The Python check compares the notices and terrain data in both archives with the checkout, including the resource manifest and every file it lists.
+Check the actual inputs and the final jar before copying them anywhere. The last input in the checksum list is the Java API that the converter copies to its task directory. Compare the full staging directory inventory too. Only core and SPI are built locally among its jars. The Python check compares the notices, installed pack manifest and entries, atlas, registry data and translations in both archives with the checkout. It also checks the atlas tools in the source ZIP.
 
 ```sh
 (cd "$adapter/build/iris" && ls -1 *.jar && cat META-INF/volmit/volmlib.properties &&
@@ -48,8 +48,8 @@ for line in manifest.read_text(encoding="utf-8").splitlines():
     name = line.strip()
     if name and not name.startswith("#"):
         files.append(pack / name)
-notices = root / "META-INF/auramiris"
-files.extend(p for p in notices.rglob("*") if p.is_file())
+for folder in ("META-INF/auramiris", "auram/objects", "data", "assets"):
+    files.extend(p for p in (root / folder).rglob("*") if p.is_file())
 
 with zipfile.ZipFile(mod) as jar, zipfile.ZipFile(src) as companion:
     if companion.read("COMMIT.txt").decode().strip() != rev:
@@ -59,6 +59,11 @@ with zipfile.ZipFile(mod) as jar, zipfile.ZipFile(src) as companion:
         expected = path.read_bytes()
         if jar.read(name) != expected or companion.read(f"AuramIris/{resources}/{name}") != expected:
             raise SystemExit(f"Resource differs from the release checkout: {name}")
+    tools = root.parents[2] / "tools/objects"
+    for name in ("bake.py", "GrowObjects.java", "README.md", "sources.json", "stats.csv"):
+        path = tools / name
+        if companion.read(f"AuramIris/{path.as_posix()}") != path.read_bytes():
+            raise SystemExit(f"Atlas source differs from the release checkout: {path}")
 PY
 ```
 
@@ -82,12 +87,18 @@ api="$dg/java-api/build/libs/jvmdowngrader-java-api-2.0.1-downgraded-17.jar"
 (cd AuramIris/adapters/forge1201 && ./gradlew clean build "-PjvmDgApi=$api")
 ```
 
-You can also set `api` to an existing compatible replacement. The adapter uses it for conversion and shading. Inspect the affected class under `art/arcane/iris/auram/internal/compat/` in the result and exercise your changed code. Install the rebuilt `AuramIris/adapters/forge1201/build/libs/AuramIris-5.2.1.jar` in place of the original mod in the Forge 47.4.10 instance's `mods` directory. Keep `AuramTerrain-1.0.4.jar` installed alongside it and test the preset on a fresh Minecraft 1.20.1 world with Java 17. The provider is embedded in the rebuilt jar.
+You can also set `api` to an existing compatible replacement. The adapter uses it for conversion and shading. Inspect the affected class under `art/arcane/iris/auram/internal/compat/` in the result and exercise your changed code. Install the rebuilt `AuramIris/adapters/forge1201/build/libs/AuramIris-5.2.2.jar` in place of the original mod in the Forge 47.4.10 instance's `mods` directory. Keep `AuramTerrain-1.0.5.jar` installed alongside it and test the preset on a fresh Minecraft 1.20.1 world with Java 17. The provider is embedded in the rebuilt jar.
+
+## Reproduce the habitat atlas
+
+The normal mod build uses the checked-in atlas. To regenerate the 66 shapes, use the [object baker instructions](../tools/objects/README.md#rebuild) from the adapter directory. The [input manifest](../tools/objects/sources.json) pins the [IrisDimensions Overworld 4024 ZIP](https://github.com/IrisDimensions/overworld/releases/download/4024/overworld.zip) and each biome, recipe, theme and part. Use the original archive bytes.
+
+The offline baker uses Python 3.12, Java 17, the Forge 47.4.10 compile classpath and **AuramIris-5.2.1.jar** (SHA-256 `8259ede62e3c8c7f2c74e577620fe59e1f0334db4acc495ec773eb59de616035`). Keep that earlier jar and its matching sources with the rebuild inputs. The game uses 5.2.2. Compare the generated atlas, dedication, manifest and statistics against the Git export. If gzip differs, compare the uncompressed SHA-256 in the baker guide.
 
 ## Source inventory
 
 * `AuramIris/` includes core, SPI, the nested installer, both Gradle wrappers, the Forge adapter, tests and editable terrain data. The adapter's `gradle/stage-iris.init.gradle`, `build.gradle` and `src/downgrade/java/Java17Mod.java` describe input selection, executor call substitutions, remapping, conversion and shading.
-* The adapter's [terrain manifest](../src/main/resources/auram/pack/files.txt) lists the 13 JSON files installed for fresh worlds. These include settings adapted from IrisDimensions Overworld 4024. Keep the [public domain dedication](../src/main/resources/META-INF/auramiris/IrisDimensions-license.md) and the credit, upstream URL and SHA-256 in `META-INF/auramiris/NOTICE.txt`. The adapted files live in the Git export. Building the mod does not require downloading the original Overworld archive.
+* The [pack manifest](../src/main/resources/auram/pack/files.txt) lists 28 JSON files for fresh worlds, including terrain, sealed tunnels, camp recipes and loot sources. The object atlas, Minecraft biome and feature definitions, camp structure, tags and converted loot tables are separate jar resources. Keep the [public domain dedication](../src/main/resources/META-INF/auramiris/IrisDimensions-license.md) and the credit, upstream URL and SHA-256 in `META-INF/auramiris/NOTICE.txt`. The Git export includes the adapted assets and atlas tools. The Auram pack supplies its other mods separately.
 * `dependencies/release-sources.lock` records SHA-256, relative path and source URL for every dependency file. ZIPs from GitHub use full commit IDs. The VolmLib tree corresponds to [JitPack 1.1.0.9](https://jitpack.io/api/builds/com.github.VolmitSoftware/VolmLib/1.1.0.9). The JvmDowngrader tree includes shared code and build scripts in addition to the published Java API sources.
 * For native rebuilds unpack the contents beneath the single root of `libdeflate-92e6a0d.zip` into jlibdeflate's `native/libdeflate/` and of `lz4-d443718.zip` into lz4-java's `src/lz4/`. These are the exact gitlinks in the parent revisions. Their build files and JNI sources are in the parent archives.
 * Maven sources include generated Java. Additional files under `caffeine-3.3.1/` include the original JavaPoet generators and Gradle logic. The dependency directory is for inspection, modification and reconstruction. It is not a Gradle cache.

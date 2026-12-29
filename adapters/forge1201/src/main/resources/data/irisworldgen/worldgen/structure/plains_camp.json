@@ -1,0 +1,7 @@
+{
+  "type": "irisworldgen:plains_camp",
+  "biomes": "#irisworldgen:has_structure/plains_camp",
+  "step": "surface_structures",
+  "spawn_overrides": {},
+  "terrain_adaptation": "none"
+}

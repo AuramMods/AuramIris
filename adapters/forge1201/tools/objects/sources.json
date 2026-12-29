@@ -1,0 +1,105 @@
+{
+  "archive": "e3001b2d516a16c916becd1d056c53d300799b58589494cef821987be30c3fa1",
+  "placements": {
+    "temperate/plains": [
+      {
+        "place": [
+          "procedural/trees/temperate/field-oak"
+        ],
+        "chance": 0.035,
+        "carvingSupport": "SURFACE_ONLY",
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      },
+      {
+        "place": [
+          "procedural/rocks/meadow/boulder-nest"
+        ],
+        "chance": 0.03
+      },
+      {
+        "place": [
+          "procedural/rocks/woodland/bare-rock"
+        ],
+        "chance": 0.03
+      }
+    ],
+    "temperate/osaka-violet-forest": [
+      {
+        "place": [
+          "procedural/trees/temperate/wisteria-tree"
+        ],
+        "chance": 0.95,
+        "density": 2,
+        "carvingSupport": "SURFACE_ONLY",
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      },
+      {
+        "place": [
+          "procedural/trees/temperate/leaning-wisteria-tree"
+        ],
+        "chance": 0.5,
+        "density": 2,
+        "carvingSupport": "SURFACE_ONLY",
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      }
+    ],
+    "mountain/calcite-base": [
+      {
+        "place": [
+          "procedural/rocks/chalk/needles"
+        ],
+        "chance": 0.02
+      },
+      {
+        "place": [
+          "procedural/rocks/chalk/outcrop"
+        ],
+        "chance": 0.04
+      }
+    ]
+  },
+  "sha256": {
+    "biomes/temperate/plains.json": "d9baec287e26526df9a16d6fd000af8390c8240dfa820ad77eb187da1d256732",
+    "procedural/trees/temperate/field-oak.json": "c1a4b7b42395c452d70c0485dc79a1dff99d47e0d66366e99054bbcf8890708a",
+    "procedural/rocks/meadow/boulder-nest.json": "dbe2f156ea3536226bf2abebf0f9b8b08595157f114905a90f2a52cc6d72f2c5",
+    "snippet/procedural-part/rocks/boulder-nest.json": "457847dd279cb3696f90ac0622b66053c5ab82c31d842d9d457b224e43d4f4a1",
+    "snippet/procedural-theme/rocks/turf-stone.json": "c8c8003767dc301a14bc5048e89bd9789570282a4b3365f13beafc17633dadca",
+    "procedural/rocks/woodland/bare-rock.json": "5822bc827aa0c475bc53ec40f06ec07006a48914b4960b7dc165e36a84ca3703",
+    "snippet/procedural-part/ground/bare-rock.json": "1eea59bbb66b98e8db1b90e4c89dcf6d411ea8cdb5e78e85c4e2ac6572d7ea1f",
+    "snippet/procedural-theme/rocks/fieldstone.json": "662f264edbc30b3bcc6fb856b2e9cb60345af32c42956f1915145e79f47c03f6",
+    "biomes/temperate/osaka-violet-forest.json": "491af1ab5e210d7c263266e7d8524fe4cdd4b6463a6c2dff014f67d505f17490",
+    "procedural/trees/temperate/wisteria-tree.json": "8afcd8c96a5fd80e980723533829750f2b98e957329ab0b14e4dafdd80e3fdb0",
+    "procedural/trees/temperate/leaning-wisteria-tree.json": "caaf23a2c2ed9d903cc9ecc6e029ff373bd98b3943af9ea004d94ad169bd4cb6",
+    "biomes/mountain/calcite-base.json": "739a472cfba6e73c93575172fcfad961c03d4cf0c52be63fba7d1a333a63f36c",
+    "procedural/rocks/chalk/needles.json": "038b08c335fe7797666b2058e76cae0cd624e763c4b5c346ccfedb485fbb91f5",
+    "snippet/procedural-part/rocks/needles.json": "9471475d116debca539277e10c362dfb7e0d3dd65153f298ec18d4b3f9bd1017",
+    "snippet/procedural-theme/rocks/chalk.json": "4e891eafade6a56696b35d67ac54cfcceffecdcdd4a899857d6af29e415c9131",
+    "procedural/rocks/chalk/outcrop.json": "6f587d32a5d5cb4b556752233bd5bed8b9ba144771997c20a8cdc72908ef6f31",
+    "snippet/procedural-part/rocks/outcrop.json": "088c73eb96fda8a204e75ef69c4e9d0091d41f16ed14b998bc7dd1495c69db17",
+    "IrisDimensions-license.md": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e"
+  }
+}

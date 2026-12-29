@@ -1,0 +1,327 @@
+{
+    "name": "Global Tools",
+    "rarity": 1,
+    "maxPicked": 2,
+    "minPicked": 1,
+    "maxTries": 20,
+    "loot": [
+        {
+            "type": "wooden_pickaxe",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 1,
+            "minDurability": 0.2,
+            "maxDurability": 0.8
+        },
+        {
+            "type": "stone_pickaxe",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 2,
+            "minDurability": 0.2,
+            "maxDurability": 0.85
+        },
+        {
+            "type": "iron_pickaxe",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 4,
+            "minDurability": 0.25,
+            "maxDurability": 0.95
+        },
+        {
+            "type": "diamond_pickaxe",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 14,
+            "minDurability": 0.35,
+            "maxDurability": 1.0,
+            "enchantments": [
+                {
+                    "enchantment": "efficiency",
+                    "minLevel": 2,
+                    "maxLevel": 4,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "wooden_axe",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 1,
+            "minDurability": 0.2,
+            "maxDurability": 0.8
+        },
+        {
+            "type": "stone_axe",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 2,
+            "minDurability": 0.2,
+            "maxDurability": 0.85
+        },
+        {
+            "type": "iron_axe",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 4,
+            "minDurability": 0.25,
+            "maxDurability": 0.95
+        },
+        {
+            "type": "diamond_axe",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 16,
+            "minDurability": 0.35,
+            "maxDurability": 1.0,
+            "enchantments": [
+                {
+                    "enchantment": "efficiency",
+                    "minLevel": 2,
+                    "maxLevel": 4,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "wooden_shovel",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 1,
+            "minDurability": 0.2,
+            "maxDurability": 0.8
+        },
+        {
+            "type": "stone_shovel",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 2,
+            "minDurability": 0.2,
+            "maxDurability": 0.85
+        },
+        {
+            "type": "iron_shovel",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 4,
+            "minDurability": 0.25,
+            "maxDurability": 0.95
+        },
+        {
+            "type": "diamond_shovel",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 15,
+            "minDurability": 0.35,
+            "maxDurability": 1.0,
+            "enchantments": [
+                {
+                    "enchantment": "efficiency",
+                    "minLevel": 2,
+                    "maxLevel": 4,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "wooden_sword",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 1,
+            "minDurability": 0.2,
+            "maxDurability": 0.85
+        },
+        {
+            "type": "stone_sword",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 2,
+            "minDurability": 0.2,
+            "maxDurability": 0.9
+        },
+        {
+            "type": "iron_sword",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 4,
+            "minDurability": 0.25,
+            "maxDurability": 0.95
+        },
+        {
+            "type": "diamond_sword",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 16,
+            "minDurability": 0.4,
+            "maxDurability": 1.0,
+            "enchantments": [
+                {
+                    "enchantment": "sharpness",
+                    "minLevel": 2,
+                    "maxLevel": 4,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "bow",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 5,
+            "minDurability": 0.25,
+            "maxDurability": 0.95,
+            "enchantments": [
+                {
+                    "enchantment": "power",
+                    "minLevel": 1,
+                    "maxLevel": 3,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "crossbow",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 7,
+            "minDurability": 0.3,
+            "maxDurability": 1.0,
+            "enchantments": [
+                {
+                    "enchantment": "piercing",
+                    "minLevel": 1,
+                    "maxLevel": 3,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "fishing_rod",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 4,
+            "minDurability": 0.2,
+            "maxDurability": 0.95,
+            "enchantments": [
+                {
+                    "enchantment": "lure",
+                    "minLevel": 1,
+                    "maxLevel": 2,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "arrow",
+            "minAmount": 4,
+            "maxAmount": 16,
+            "rarity": 3
+        },
+        {
+            "type": "shield",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 5
+        },
+        {
+            "type": "flint_and_steel",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 6,
+            "minDurability": 0.2,
+            "maxDurability": 0.95
+        },
+        {
+            "type": "shears",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 4,
+            "minDurability": 0.2,
+            "maxDurability": 0.95
+        },
+        {
+            "type": "compass",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 8
+        },
+        {
+            "type": "spyglass",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 11
+        },
+        {
+            "type": "brush",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 9,
+            "minDurability": 0.25,
+            "maxDurability": 0.95
+        },
+        {
+            "type": "enchanted_book",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 12,
+            "enchantments": [
+                {
+                    "enchantment": "efficiency",
+                    "minLevel": 2,
+                    "maxLevel": 4,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "enchanted_book",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 14,
+            "enchantments": [
+                {
+                    "enchantment": "sharpness",
+                    "minLevel": 2,
+                    "maxLevel": 4,
+                    "chance": 1.0
+                }
+            ]
+        },
+        {
+            "type": "chainmail_helmet",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "rarity": 18,
+            "displayName": "Odd Relic: Weathered Helm",
+            "lore": [
+                "Built for rain and fire",
+                "Not comfort",
+                "Recovered from global-tools"
+            ],
+            "enchantments": [
+                {
+                    "enchantment": "aqua_affinity",
+                    "minLevel": 1,
+                    "maxLevel": 1,
+                    "chance": 1.0
+                },
+                {
+                    "enchantment": "fire_protection",
+                    "minLevel": 2,
+                    "maxLevel": 4,
+                    "chance": 1.0
+                },
+                {
+                    "enchantment": "binding_curse",
+                    "minLevel": 1,
+                    "maxLevel": 1,
+                    "chance": 1.0
+                }
+            ],
+            "minDurability": 0.18,
+            "maxDurability": 0.8
+        }
+    ]
+}
