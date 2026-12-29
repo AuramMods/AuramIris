@@ -4,7 +4,7 @@ The mod contains modified Iris and VolmLib code under GPLv3 and a relocated subs
 
 ## Prepare a release
 
-Pair **AuramIris 5.2.0** with **AuramTerrain 1.0.3**. Use both with the [opt-in preset on a fresh world](../README.md#start-a-fresh-world). This companion covers the AuramIris repository and its bundled dependencies. AuramTerrain is a separate mod. Record its release and source revision alongside the pair. Keep the 5.0.0 and 5.1.0 companions with their original binaries.
+Pair **AuramIris 5.2.1** with **AuramTerrain 1.0.4**. Use both with the [opt-in preset on a fresh world](../README.md#start-a-fresh-world). This companion covers the AuramIris repository and its bundled dependencies. AuramTerrain is a separate mod. Record its release and source revision alongside the pair. Keep the 5.0.0, 5.1.0 and 5.2.0 companions with their original binaries.
 
 Use a clean checkout of the **exact commit** used for the jar, including the Java 17 build, these notices, the packaging script and both input lists. Run from the AuramIris repository root. Use JDK 21 with JDK 25 discoverable, Git, Python 3.9+, curl, unzip and shasum. Keep any local VolmLib checkout out of the build. The nested Gradle process reads the environment setting below. Run the preparation and verification commands in the same shell.
 
@@ -14,13 +14,15 @@ rev=$(git rev-parse HEAD)
 adapter=adapters/forge1201
 export ORG_GRADLE_PROJECT_useLocalVolmLib=false
 (cd "$adapter" && ./gradlew clean build)
-mod="$adapter/build/libs/AuramIris-5.2.0.jar"
-src="$adapter/build/libs/AuramIris-5.2.0-$rev-sources.zip"
+mod="$adapter/build/libs/AuramIris-5.2.1.jar"
+src="$adapter/build/libs/AuramIris-5.2.1-$rev-sources.zip"
 python3 "$adapter/tools/package_sources.py" "$rev" "$src"
 shasum -a 256 "$mod" "$src"
 ```
 
-The adapter sets its own version and passes `-PirisVersion=5.2.0` to the nested build. Use that adapter version for both filenames.
+The adapter sets its own version and passes `-PirisVersion=5.2.1` to the nested build. Use that adapter version for both filenames.
+
+To include the [Java 17 regression suite](../README.md#java-17-regression), add `engineSmoke17 -PvanillaJar=/absolute/path/to/official-name-1.20.1.jar` to the Gradle command above. The suite runs seven test programs, including checks for `/iris` command access, terrain inspection and biome lookup in loaded chunks.
 
 The packaging script takes the requested revision and output path directly and writes a new ZIP. It exports Git blobs with the original modes, a fixed timestamp and no compression. It skips the separate Studio editor submodule, which this adapter does not build. It uses the source lock beside the running script. Any change to that lock, the packager or the build must be committed before producing the pair. Working tree edits, generated files and Git metadata are outside the export. Keep the full revision and both SHA-256 values with the release.
 
@@ -80,7 +82,7 @@ api="$dg/java-api/build/libs/jvmdowngrader-java-api-2.0.1-downgraded-17.jar"
 (cd AuramIris/adapters/forge1201 && ./gradlew clean build "-PjvmDgApi=$api")
 ```
 
-You can also set `api` to an existing compatible replacement. The adapter uses it for conversion and shading. Inspect the affected class under `art/arcane/iris/auram/internal/compat/` in the result and exercise your changed code. Install the rebuilt `AuramIris/adapters/forge1201/build/libs/AuramIris-5.2.0.jar` in place of the original mod in the Forge 47.4.10 instance's `mods` directory. Keep `AuramTerrain-1.0.3.jar` installed alongside it and test the preset on a fresh Minecraft 1.20.1 world with Java 17. The provider is embedded in the rebuilt jar.
+You can also set `api` to an existing compatible replacement. The adapter uses it for conversion and shading. Inspect the affected class under `art/arcane/iris/auram/internal/compat/` in the result and exercise your changed code. Install the rebuilt `AuramIris/adapters/forge1201/build/libs/AuramIris-5.2.1.jar` in place of the original mod in the Forge 47.4.10 instance's `mods` directory. Keep `AuramTerrain-1.0.4.jar` installed alongside it and test the preset on a fresh Minecraft 1.20.1 world with Java 17. The provider is embedded in the rebuilt jar.
 
 ## Source inventory
 
