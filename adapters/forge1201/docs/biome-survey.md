@@ -8,7 +8,9 @@ Add these JVM arguments to the server or integrated client before launch. Only t
 -Dauramiris.survey=true -Dauramiris.survey.samples=4096 -Dauramiris.survey.timeoutSeconds=60
 ```
 
-The sample count is in **paired columns** (default 4,096, clamped to 1–16,384). The timeout defaults to 60 seconds and is clamped to 1–300. Sampling begins on server ticks after startup, at most 32 columns per END tick. A 2 ms time budget and the elapsed timeout are checked between columns. A single slow provider call can overrun either budget. Startup, report serialization and disk I/O are outside the tick budget.
+The sample count is in **paired columns** (default 4,096, clamped to 1–16,384). The timeout defaults to 60 seconds. Values below 1 or above 1,200 seconds are clamped to those limits. The timeout and `elapsedMillis` start on the first server END tick that runs the survey. The delay after `AURAMIRIS_SURVEY_START` and before that tick is excluded. Later gaps between ticks count toward the timeout. A shutdown before the first tick reports zero elapsed milliseconds.
+
+The survey samples at most 32 columns per END tick. A 2 ms time budget and the elapsed timeout are checked between columns. A single slow provider call can overrun either budget. Startup, report serialization and disk I/O are outside the tick budget.
 
 Wait for `AURAMIRIS_SURVEY_COMPLETE` in this run's log. The survey replaces `<save>/auramiris/diagnostics/biome-survey.json` once per server start. `AURAMIRIS_SURVEY_INCOMPLETE` indicates partial data (timeout, early shutdown or sampling failure). `AURAMIRIS_SURVEY_FAILED` logs an error. An older file may survive a failed start, failed write or crash.
 

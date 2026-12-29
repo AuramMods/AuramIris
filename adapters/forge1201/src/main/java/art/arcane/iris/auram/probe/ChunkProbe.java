@@ -23,16 +23,15 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.Comparator;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /** Opt-in FULL chunk observations for disposable test servers. Coordinates are in chunks. */
 public final class ChunkProbe {
     private static final String PROPERTY = "auramiris.probe";
-    private static final int TIMEOUT_SECONDS = 120;
     private final Logger logger = LoggerFactory.getLogger("AuramIris/ChunkProbe");
-    private final TicketType<ChunkPos> ticket = TicketType.create(
-            "auramiris_probe", Comparator.comparingLong(ChunkPos::toLong), 20 * TIMEOUT_SECONDS);
     private Run active;
 
     private ChunkProbe() {}
@@ -118,18 +117,70 @@ public final class ChunkProbe {
         run.write(failure);
     }
 
-    private final class Run {
+    /** Driven only by END ticks. Startup only queues positions and cannot consume ticket time. */
+    abstract static class TicketSequence {
+        final ArrayDeque<ChunkPos> requests = new ArrayDeque<>();
+        final LongSupplier clock;
+        final int timeoutSeconds;
+        final TicketType<ChunkPos> ticket;
+        ChunkPos pending;
+        long requested;
+
+        TicketSequence(Properties settings, LongSupplier clock) {
+            this.clock = clock;
+            long seconds;
+            try {
+                seconds = Long.parseLong(settings.getProperty(PROPERTY + ".timeoutSeconds", "120"));
+            } catch (NumberFormatException invalid) {
+                seconds = 120;
+            }
+            timeoutSeconds = (int) Math.max(1, Math.min(1200, seconds));
+            ticket = TicketType.create("auramiris_probe", Comparator.comparingLong(ChunkPos::toLong),
+                    20 * timeoutSeconds);
+        }
+
+        final boolean poll() {
+            if (pending != null) {
+                // A slow tick may have finished the chunk even after the deadline.
+                if (!observe()) {
+                    if (clock.getAsLong() - requested >= TimeUnit.SECONDS.toNanos(timeoutSeconds)) {
+                        throw new IllegalStateException("Timed out awaiting FULL " + pending);
+                    }
+                    return false;
+                }
+                release();
+            }
+            if (requests.isEmpty()) {
+                return true;
+            }
+            pending = requests.remove();
+            requested = clock.getAsLong();
+            addTicket();
+            return false; // Never look up a chunk on its request tick.
+        }
+
+        final void release() {
+            if (pending != null) {
+                removeTicket();
+                pending = null;
+            }
+        }
+
+        abstract void addTicket();
+        abstract boolean observe();
+        abstract void removeTicket();
+    }
+
+    private final class Run extends TicketSequence {
         private final ServerLevel level;
         private final boolean content = Boolean.getBoolean(PROPERTY + ".content");
-        private final ArrayDeque<ChunkPos> requests = new ArrayDeque<>();
-        private final long started = System.nanoTime();
+        private final long started = clock.getAsLong();
         private final JsonObject report = new JsonObject();
         private final JsonArray chunks = new JsonArray();
-        private ChunkPos pending;
         private Boolean newChunk;
-        private long requested;
 
         Run(ServerLevel level) {
+            super(System.getProperties(), System::nanoTime);
             this.level = level;
         }
 
@@ -145,31 +196,28 @@ public final class ChunkProbe {
             report.addProperty("maxYExclusive", level.getMaxBuildHeight());
             report.addProperty("seaLevel", generator.getSeaLevel());
             targets.describe(report);
+            report.addProperty("timeoutSeconds", timeoutSeconds);
             if (content) {
                 report.addProperty("content", true);
             }
             logger.info("AURAMIRIS_PROBE_START {}", report);
-            request();
         }
 
-        private void request() {
-            pending = requests.remove();
+        @Override
+        void addTicket() {
             newChunk = null;
-            requested = System.nanoTime();
             // Radius zero is level 33 (FULL), without block or entity ticking.
             level.getChunkSource().addRegionTicket(ticket, pending, 0, pending);
         }
 
-        boolean poll() {
+        @Override
+        boolean observe() {
             // Even getChunkFuture managed-blocks on this thread in 1.20.1.
             LevelChunk chunk = level.getChunkSource().getChunkNow(pending.x, pending.z);
-            long ready = System.nanoTime();
             if (chunk == null) {
-                if (ready - requested >= TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS)) {
-                    throw new IllegalStateException("Timed out awaiting FULL " + pending);
-                }
                 return false;
             }
+            long ready = clock.getAsLong();
             if (chunk.getStatus() != ChunkStatus.FULL || !pending.equals(chunk.getPos())) {
                 throw new IllegalStateException("Unexpected chunk for " + pending);
             }
@@ -177,27 +225,20 @@ public final class ChunkProbe {
             JsonObject row = ChunkSnapshot.measure(chunk, content);
             row.addProperty("newChunk", newChunk);
             row.addProperty("readyNanos", ready - requested);
-            row.addProperty("scanNanos", System.nanoTime() - ready);
+            row.addProperty("scanNanos", clock.getAsLong() - ready);
             chunks.add(row);
             logger.info("AURAMIRIS_PROBE_CHUNK {} newChunk={} readyNanos={} scanNanos={}",
                     pending, newChunk, row.get("readyNanos"), row.get("scanNanos"));
-            release();
-            if (requests.isEmpty()) {
-                return true;
-            }
-            request();
-            return false;
+            return true;
         }
 
-        void release() {
-            if (pending != null) {
-                level.getChunkSource().removeRegionTicket(ticket, pending, 0, pending);
-                pending = null;
-            }
+        @Override
+        void removeTicket() {
+            level.getChunkSource().removeRegionTicket(ticket, pending, 0, pending);
         }
 
         void write(RuntimeException failure) {
-            report.addProperty("elapsedNanos", System.nanoTime() - started);
+            report.addProperty("elapsedNanos", clock.getAsLong() - started);
             report.addProperty("complete", failure == null);
             report.add("chunks", chunks);
             if (failure != null) {

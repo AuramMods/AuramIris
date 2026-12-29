@@ -13,7 +13,8 @@ Keep the pack's normal JVM options before the argument file. Wait for `AURAMIRIS
 
 - The master switch is `auramiris.probe=true`. Without `targets`, the default 3×3 is centered on chunk (−1024, −1024). Override with `.centerX` and `.centerZ`. Add `.adjacent=true` for a second 3×3 immediately east.
 - Quote the entire targets argument in a shell. It overrides center and adjacent settings. Each signed decimal **chunk** coordinate must be in [−1875000, 1874999]. Whitespace around numbers is allowed. The first occurrence of each pair wins. Empty entries, malformed or out-of-bounds coordinates and more than 24 distinct pairs fail before any ticket with `complete=false`, `error` and `AURAMIRIS_PROBE_FAILED`.
-- Only one radius-zero FULL ticket is held at a time, with a 120-second wait per target. Neighbor generation can extend beyond the requested chunks. The probe reads stored chunk data without placing features or following references.
+- Startup records the request list. The first server END tick issues one radius-zero FULL ticket and returns. Later END ticks check readiness before enforcing the deadline. On success the probe releases that ticket before requesting the next target. Neighbor generation can extend beyond the requested chunks. The probe reads stored chunk data without placing features or following references.
+- Set `-Dauramiris.probe.timeoutSeconds=300` to allow five minutes per ticket. The default is 120 seconds. Whole seconds are clamped to 1–1200, with malformed values falling back to 120. The report records the effective `timeoutSeconds`. Each `readyNanos` starts at ticket issuance. Total `elapsedNanos` still includes the delay between `ServerStartedEvent` and the first END tick.
 
 ## Schema 1 additions
 

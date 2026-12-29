@@ -22,12 +22,12 @@ final class SurveyRun {
     private final BiomeSource source;
     private final Climate.Sampler sampler;
     private final LongSupplier clock;
-    private final long started;
     private final long timeout;
     private final List<Holder<StructureSet>> targets;
     private final JsonObject candidates = new JsonObject();
     private final JsonObject surface = new JsonObject();
     private final JsonObject underground = new JsonObject();
+    private Long firstTickNanos;
     private int attempts;
     final JsonObject report = new JsonObject();
     final int limit;
@@ -39,9 +39,8 @@ final class SurveyRun {
         this.source = source;
         this.sampler = sampler;
         this.clock = clock;
-        started = clock.getAsLong();
         limit = Math.max(1, Math.min(16384, samples));
-        timeout = TimeUnit.SECONDS.toNanos(Math.max(1, Math.min(300, timeoutSeconds)));
+        timeout = TimeUnit.SECONDS.toNanos(Math.max(1, Math.min(1200, timeoutSeconds)));
         targets = sets.stream()
                 .filter(set -> set.unwrapKey().isPresent()
                         && set.value().placement().getClass() == RandomSpreadStructurePlacement.class)
@@ -65,9 +64,12 @@ final class SurveyRun {
 
     boolean tick() {
         long start = clock.getAsLong();
+        if (firstTickNanos == null) {
+            firstTickNanos = start;
+        }
         for (int i = 0; i < 32 && columns < limit; i++) {
             long now = clock.getAsLong();
-            if (now - started >= timeout) {
+            if (now - firstTickNanos >= timeout) {
                 return true;
             }
             if (now - start >= 2_000_000L) {
@@ -169,7 +171,8 @@ final class SurveyRun {
         var sampled = new HashSet<>(surface.keySet());
         sampled.addAll(underground.keySet());
         report.addProperty("status", status);
-        report.addProperty("elapsedMillis", TimeUnit.NANOSECONDS.toMillis(clock.getAsLong() - started));
+        long elapsed = firstTickNanos == null ? 0L : clock.getAsLong() - firstTickNanos;
+        report.addProperty("elapsedMillis", TimeUnit.NANOSECONDS.toMillis(elapsed));
         report.addProperty("sampledColumns", columns);
         report.addProperty("sampledBiomeCount", sampled.size());
         report.add("atY64", surface);

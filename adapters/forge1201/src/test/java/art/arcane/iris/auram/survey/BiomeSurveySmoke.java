@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Standalone Java 17 test using vanilla registries and noise, without a level or chunk source. */
@@ -54,14 +55,33 @@ public final class BiomeSurveySmoke {
         var sampler = RandomState.create(lookup.asGetterLookup(), NoiseGeneratorSettings.OVERWORLD, seed).sampler();
 
         var time = new AtomicLong();
+        var delayed = new SurveyRun(seed, source, sampler, List.of(), 100, 60, time::get);
+        time.set(TimeUnit.SECONDS.toNanos(135));
+        require(!delayed.tick() && delayed.columns == 32, "startup consumed the survey timeout");
+        time.addAndGet(TimeUnit.SECONDS.toNanos(60));
+        require(delayed.tick() && delayed.columns == 32, "first tick must start a single deadline");
+        require(delayed.result("timeout").get("elapsedMillis").getAsLong() == 60_000, "startup counted as sampling");
+
+        var stopped = new SurveyRun(seed, source, sampler, List.of(), 100, 60, time::get);
+        time.addAndGet(TimeUnit.SECONDS.toNanos(135));
+        require(stopped.result("stopping").get("elapsedMillis").getAsLong() == 0, "no sampling ticks");
+
+        time.set(0);
         var partial = new SurveyRun(seed, source, sampler, List.of(rings), 20000, 0, time::get);
         require(partial.limit == 16384 && !partial.tick() && partial.columns == 32, "tick cap");
         time.set(1_000_000_000L);
         require(partial.tick() && partial.columns == 32, "timeout");
         var timeout = partial.result("timeout");
         require(timeout.get("randomSpreadAttempts").getAsInt() == 0, "ring placement");
+        var capped = new SurveyRun(seed, source, sampler, List.of(), 100, Integer.MAX_VALUE, time::get);
+        require(capped.report.get("timeoutSeconds").getAsInt() == 1200 && !capped.tick(), "timeout cap");
+        time.addAndGet(TimeUnit.SECONDS.toNanos(1199));
+        require(!capped.tick() && capped.columns == 64, "long survey timed out early");
+        time.addAndGet(TimeUnit.SECONDS.toNanos(1));
+        require(capped.tick() && capped.columns == 64, "long survey exceeded deadline");
+
         var soft = new SurveyRun(seed, source, sampler, List.of(), 100, 999, () -> time.getAndAdd(500_000));
-        require(!soft.tick() && soft.columns == 3 && soft.report.get("timeoutSeconds").getAsInt() == 300, "time slice");
+        require(!soft.tick() && soft.columns == 3 && soft.report.get("timeoutSeconds").getAsInt() == 999, "time slice");
         var single = new SurveyRun(seed, source, sampler, List.of(), -1, 60, time::get);
         require(single.tick() && single.columns == 1, "lower bound");
 

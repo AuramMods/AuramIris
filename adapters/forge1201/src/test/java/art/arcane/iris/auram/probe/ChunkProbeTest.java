@@ -5,8 +5,11 @@ import art.arcane.iris.auram.probe.ChunkContent.Surface;
 import com.google.gson.JsonObject;
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -16,7 +19,9 @@ public final class ChunkProbeTest {
         windows();
         explicitTargets();
         content();
-        System.out.println("PASS probe windows, explicit targets, bounds, material counts and surface quarts");
+        ticketTiming();
+        ticketSettings();
+        System.out.println("PASS probe windows, explicit targets, bounds, content and per-ticket timing");
     }
 
     private static void windows() {
@@ -74,6 +79,100 @@ public final class ChunkProbeTest {
         } catch (IllegalArgumentException expected) {
             check(expected.getMessage().contains(message), expected.toString());
         }
+    }
+
+    private static final class TestTickets extends ChunkProbe.TicketSequence {
+        final List<ChunkPos> added = new ArrayList<>();
+        final List<ChunkPos> removed = new ArrayList<>();
+        int lookups;
+        boolean ready;
+
+        TestTickets(Properties settings, AtomicLong now) {
+            super(settings, now::get);
+        }
+
+        @Override
+        void addTicket() {
+            check(added.equals(removed), "overlapping tickets");
+            added.add(pending);
+        }
+
+        @Override
+        boolean observe() {
+            lookups++;
+            return ready;
+        }
+
+        @Override
+        void removeTicket() {
+            removed.add(pending);
+        }
+    }
+
+    private static void ticketTiming() {
+        AtomicLong now = new AtomicLong();
+        Properties settings = new Properties();
+        TestTickets run = new TestTickets(settings, now);
+        ChunkPos first = new ChunkPos(-1025, -1025);
+        ChunkPos second = new ChunkPos(-1024, -1025);
+        run.requests.addAll(List.of(first, second));
+        check(run.timeoutSeconds == 120 && run.ticket.timeout() == 2400, "default ticket lifetime");
+
+        // Actual delay from ServerStartedEvent to the failed END tick in the regression.
+        now.set(135_444_261_000L);
+        check(run.pending == null && run.added.isEmpty(), "ticket issued during startup");
+        check(!run.poll() && run.lookups == 0 && run.requested == now.get(), "first END only requests");
+        check(run.added.equals(List.of(first)), "first ticket");
+        now.addAndGet(TimeUnit.SECONDS.toNanos(120) - 1);
+        check(!run.poll() && run.lookups == 1 && run.pending.equals(first), "wait until deadline");
+        now.addAndGet(TimeUnit.SECONDS.toNanos(5));
+        run.ready = true;
+        check(!run.poll() && run.lookups == 2 && run.requested == now.get(), "late FULL wins, new budget");
+        check(run.added.equals(List.of(first, second)) && run.removed.equals(List.of(first)), "ticket order");
+        run.ready = false;
+        now.addAndGet(TimeUnit.SECONDS.toNanos(120) - 1);
+        check(!run.poll(), "second ticket inherited previous wait");
+        now.incrementAndGet();
+        try {
+            run.poll();
+            throw new AssertionError("missing chunk accepted at deadline");
+        } catch (IllegalStateException expected) {
+            check(expected.getMessage().contains(second.toString()), "timeout identifies second chunk");
+        } finally {
+            run.release();
+        }
+        check(run.pending == null && run.removed.equals(run.added), "timeout cleanup");
+    }
+
+    private static void ticketSettings() {
+        AtomicLong now = new AtomicLong();
+        Properties settings = new Properties();
+        ChunkPos first = new ChunkPos(-1025, -1025);
+        String key = "auramiris.probe.timeoutSeconds";
+        settings.setProperty(key, "300");
+        TestTickets custom = new TestTickets(settings, now);
+        check(custom.timeoutSeconds == 300 && custom.ticket.timeout() == 6000, "configured lifetime");
+        settings.setProperty(key, "1800");
+        TestTickets extended = new TestTickets(settings, now);
+        check(extended.timeoutSeconds == 1200 && extended.ticket.timeout() == 24000, "finite ticket cap");
+        extended.requests.add(first);
+        check(!extended.poll(), "request extended ticket");
+        now.addAndGet(TimeUnit.SECONDS.toNanos(600));
+        check(!extended.poll(), "extended wait expired early");
+        extended.ready = true;
+        check(extended.poll() && extended.removed.equals(List.of(first)), "success cleanup");
+        settings.setProperty(key, "0");
+        TestTickets cancel = new TestTickets(settings, now);
+        check(cancel.timeoutSeconds == 1 && cancel.ticket.timeout() == 20, "positive minimum");
+        cancel.requests.add(first);
+        cancel.release();
+        check(cancel.removed.isEmpty(), "cleanup before first tick");
+        cancel.poll();
+        cancel.release();
+        cancel.release();
+        check(cancel.removed.equals(List.of(first)) && cancel.lookups == 0, "cancel once before lookup");
+        settings.setProperty(key, "invalid");
+        check(new TestTickets(settings, now).timeoutSeconds == 120, "invalid timeout fallback");
     }
 
     private static void content() {
