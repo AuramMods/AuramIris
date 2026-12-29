@@ -1,0 +1,31 @@
+// Executed only by the Iris root wrapper (Gradle 9, JDK 25). Use the same
+// resolved artifacts that :core:verifyGenerationBuildRevision fingerprints.
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    if (root.name != 'Iris') return
+
+    def core = root.project(':core')
+    def runtimeModules = [
+        'native-api', 'native-terrain-api', 'volmlib-shared', 'volmlib-editor-link',
+        'paralithic', 'asm', 'concurrentlinkedhashmap-lru', 'caffeine',
+        'jlibdeflate', 'zt-zip', 'toml4j', 'lz4-java'
+    ] as Set
+    def runtime = core.configurations.generationKernelDependencies.incoming.artifactView {
+        componentFilter { id ->
+            if (id instanceof ModuleComponentIdentifier) return runtimeModules.contains(id.module)
+            // VolmLib checkout substitution uses the Gradle project names.
+            id instanceof ProjectComponentIdentifier && id.projectName in [
+                'native-api', 'native-terrain-api', 'shared', 'editor-link'
+            ]
+        }
+    }
+    root.tasks.register('stageForge1201', Sync) {
+        into(root.providers.gradleProperty('forge1201Stage'))
+        from(core.tasks.named('jar'))
+        from(root.project(':spi').tasks.named('jar'))
+        from(runtime.files)
+        from(root.tasks.named('generateVolmLibStamp')) {
+            into 'META-INF/volmit'
+        }
+    }
+}

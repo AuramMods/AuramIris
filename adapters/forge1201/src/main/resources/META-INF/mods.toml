@@ -1,0 +1,27 @@
+modLoader = "javafml"
+loaderVersion = "[47,48)"
+license = "GPL-3.0"
+
+[[mods]]
+modId = "irisworldgen"
+version = "${version}"
+displayName = "AuramIris"
+description = "Iris world generation for Auram on Minecraft 1.20.1."
+authors = "AuramMods, Arcane Arts (Volmit Software)"
+
+[[dependencies.irisworldgen]]
+modId = "forge"
+mandatory = true
+versionRange = "[47.4.10]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.irisworldgen]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.20.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[features.irisworldgen]
+javaVersion = "[21,)"

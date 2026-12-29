@@ -1,0 +1,170 @@
+package art.arcane.iris.auram.engine;
+
+import art.arcane.iris.generation.runtime.EngineTarget;
+import art.arcane.iris.generation.runtime.IrisEngine;
+import art.arcane.iris.generation.terrain.IrisDimension;
+import art.arcane.iris.pack.loading.IrisData;
+import art.arcane.iris.world.IrisWorld;
+import art.arcane.volmlib.nativelib.terrain.NativeBiome;
+import art.arcane.volmlib.nativelib.terrain.NativeBlockState;
+import art.arcane.volmlib.util.hunk.Hunk;
+import net.minecraft.core.RegistryAccess;
+
+import java.nio.file.Path;
+import java.util.Objects;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+
+/** One saved Overworld owns the process-wide Iris services until its final chunk has drained. */
+public final class AuramEngine implements AutoCloseable {
+    private final ForgePlatform platform;
+    private final IrisEngine engine;
+    private final ReentrantReadWriteLock lifecycle = new ReentrantReadWriteLock();
+    private final int minY;
+    private final int height;
+    private boolean closed;
+
+    private AuramEngine(ForgePlatform platform, IrisEngine engine, int minY, int height) {
+        this.platform = platform;
+        this.engine = engine;
+        this.minY = minY;
+        this.height = height;
+    }
+
+    public static AuramEngine open(Path worldDirectory, long seed, int minY, int height) {
+        return open(worldDirectory, seed, minY, height, height);
+    }
+
+    public static AuramEngine open(Path worldDirectory, long seed, int minY, int height, int logicalHeight) {
+        var server = ForgePlatform.server();
+        AuramEngine opened = open(worldDirectory, seed, minY, height, logicalHeight,
+                server.registryAccess(), server.getRunningThread());
+        try {
+            opened.platform.listen(opened.engine);
+            return opened;
+        } catch (RuntimeException | Error failure) {
+            try {
+                opened.close();
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+    }
+
+    static AuramEngine open(Path worldDirectory, long seed, int minY, int height, int logicalHeight,
+                            RegistryAccess access, Thread serverThread) {
+        Path root = worldDirectory.toAbsolutePath().normalize();
+        ForgePlatform platform = ForgePlatform.bind(root.resolve("iris"), access, serverThread);
+        IrisData data = null;
+        IrisEngine engine = null;
+        try {
+            Path pack = PilotPack.install(platform.packsFolder().toPath(), minY, height, logicalHeight);
+            data = IrisData.openRuntime(pack.toFile());
+            IrisDimension dimension = data.getDimensionLoader().load("auram");
+            if (dimension == null) {
+                throw new IllegalStateException("Cannot load Iris dimension auram from " + pack);
+            }
+            int waterY = dimension.getFluidHeight() + dimension.getMinHeight();
+            if (dimension.getMinHeight() != minY || dimension.getMaxHeight() != minY + height
+                    || dimension.getLogicalHeight() != logicalHeight || waterY != 62) {
+                throw new IllegalStateException("Saved Iris pack " + pack + " spans [" + dimension.getMinHeight()
+                        + ", " + dimension.getMaxHeight() + "), logical height " + dimension.getLogicalHeight()
+                        + ", water Y " + waterY + ". Live Overworld requires [" + minY + ", " + (minY + height)
+                        + "), logical height " + logicalHeight + ", water Y 62");
+            }
+            IrisWorld world = IrisWorld.builder()
+                    .platformIdentity("minecraft:overworld").name("minecraft_overworld")
+                    .worldFolder(root.toFile()).seed(seed).minHeight(minY).maxHeight(minY + height).build();
+            engine = new IrisEngine(new EngineTarget(world, dimension, data), IrisEngine.InitializationMode.RUNTIME);
+            if (world.getRawWorldSeed() != seed) {
+                throw new IllegalStateException("Saved Iris seed differs from the Minecraft seed in " + root);
+            }
+            return new AuramEngine(platform, engine, minY, height);
+        } catch (RuntimeException | Error failure) {
+            try (platform) {
+                if (engine != null) {
+                    engine.close();
+                } else if (data != null) {
+                    data.close();
+                }
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+    }
+
+    public Terrain generate(int chunkX, int chunkZ) {
+        lifecycle.readLock().lock();
+        try {
+            if (closed) {
+                throw new IllegalStateException("Auram engine is closed");
+            }
+            Hunk<NativeBlockState> blocks = Hunk.newArrayHunk(16, height, 16);
+            Hunk<NativeBiome> biomes = Hunk.newArrayHunk(16, height, 16);
+            try {
+                engine.generate(chunkX << 4, chunkZ << 4, blocks, biomes, false);
+                return new Terrain(minY, blocks, biomes);
+            } catch (Exception failure) {
+                throw new IllegalStateException("Iris generation failed at chunk " + chunkX + "," + chunkZ, failure);
+            }
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    @Override
+    public void close() {
+        lifecycle.writeLock().lock();
+        try {
+            if (!closed) {
+                // Keep services bound on an incomplete drain so Iris can retry its own shutdown.
+                engine.close();
+                closed = true;
+                platform.close();
+            }
+        } finally {
+            lifecycle.writeLock().unlock();
+        }
+    }
+
+    /** The two generation buffers belong exclusively to this chunk. Iris represents untouched space as null. */
+    public static final class Terrain {
+        private final int minY;
+        private final Hunk<NativeBlockState> blocks;
+        private final Hunk<NativeBiome> biomes;
+
+        private Terrain(int minY, Hunk<NativeBlockState> blocks, Hunk<NativeBiome> biomes) {
+            this.minY = minY;
+            this.blocks = blocks;
+            this.biomes = biomes;
+            // ModeOverworld writes whole biome columns. The fixed Forge source may never read this
+            // buffer, so catch unresolved derivatives before returning any blocks to the generator.
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    biome(x, minY, z);
+                }
+            }
+        }
+
+        public String block(int x, int worldY, int z) {
+            NativeBlockState state = blocks.getRaw(x, localY(x, worldY, z), z);
+            return state == null ? "minecraft:air" : state.key();
+        }
+
+        public String biome(int x, int worldY, int z) {
+            NativeBiome biome = biomes.getRaw(x, localY(x, worldY, z), z);
+            if (biome == null || !"minecraft:plains".equals(biome.key())) {
+                throw new IllegalStateException("Expected Iris plains at " + x + "," + worldY + "," + z
+                        + ", got " + (biome == null ? "no biome" : biome.key()));
+            }
+            return biome.key();
+        }
+
+        private int localY(int x, int worldY, int z) {
+            Objects.checkIndex(x, 16);
+            Objects.checkIndex(z, 16);
+            return Objects.checkIndex(worldY - minY, blocks.getHeight());
+        }
+    }
+}

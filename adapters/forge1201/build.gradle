@@ -1,0 +1,102 @@
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'com.gradleup.shadow' version '8.3.6'
+}
+
+def irisRoot = file(providers.gradleProperty('irisRoot').getOrElse('../..')).canonicalFile
+def irisProperties = new Properties()
+new File(irisRoot, 'gradle.properties').withInputStream { irisProperties.load(it) }
+apply from: new File(irisRoot, 'gradle/java21-runtime-exclusions.gradle')
+
+group = 'art.arcane.iris'
+version = irisProperties.getProperty('irisVersion')
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    reobf = false // Disable the default thin-jar task. Only reobfuscate shadowJar below.
+}
+
+// FG6 and the Iris root use incompatible Gradle versions. Let the root build
+// decide what needs rebuilding, including its generated sources and revision.
+def stageDirectory = layout.buildDirectory.dir('iris')
+def rootJvm = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+def stageIris = tasks.register('stageIris', Exec) {
+    workingDir irisRoot
+    outputs.dir(stageDirectory)
+    outputs.upToDateWhen { false }
+    doFirst {
+        environment 'JAVA_HOME', rootJvm.get().metadata.installationPath.asFile.absolutePath
+    }
+    if (System.getProperty('os.name').startsWith('Windows')) {
+        commandLine 'cmd', '/c', 'gradlew.bat'
+    } else {
+        commandLine './gradlew'
+    }
+    args '--init-script', file('gradle/stage-iris.init.gradle').absolutePath,
+        '-PirisRuntimeJava=21', '-Prelease', "-Pforge1201Stage=${stageDirectory.get().asFile}",
+        "--max-workers=${gradle.startParameter.maxWorkerCount}", ':stageForge1201'
+    if (gradle.startParameter.offline) args '--offline'
+}
+
+configurations {
+    bundle {
+        canBeConsumed = false
+        transitive = false
+    }
+    implementation.extendsFrom bundle
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.10'
+    bundle files(fileTree(stageDirectory) { include '*.jar' }).builtBy(stageIris)
+}
+
+tasks.named('compileJava') {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+
+tasks.named('processResources') {
+    inputs.property 'version', project.version
+    filesMatching('META-INF/mods.toml') { expand version: project.version }
+}
+
+tasks.named('jar') { enabled = false }
+
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    configurations = [project.configurations.bundle]
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    from(stageIris) { include 'META-INF/volmit/volmlib.properties' }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+    mergeServiceFiles()
+
+    exclude java21RuntimeExclusions
+    exclude 'com/fren_gor/ultimateAdvancementAPI/**' // Unused Bukkit helpers inside native-api
+    exclude 'module-info.class', 'META-INF/versions/**', 'META-INF/proguard/**',
+        'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA',
+        'org/apache/commons/lang/enum/**', 'org/jspecify/**', 'com/google/errorprone/**',
+        'com/google/j2objc/**', 'org/checkerframework/**', 'org/jetbrains/annotations/**',
+        'org/intellij/lang/**', 'art/arcane/volmlib/util/localization/BukkitLanguageSwitcher*.class',
+        'art/arcane/volmlib/util/localization/BukkitLanguageEditor*.class',
+        'art/arcane/volmlib/util/localization/BukkitVolmitCommand*.class',
+        'art/arcane/iris/platform/bukkit/**', 'art/arcane/iris/platform/bootstrap/SlimJar*.class',
+        'art/arcane/iris/platform/bootstrap/NoiseNatives*.class',
+        'art/arcane/iris/platform/bootstrap/NativeRuntimeLibraries*.class'
+
+    // jlibdeflate uses JNI, so its package must match the native symbols.
+    relocate 'org.objectweb.asm', 'art.arcane.iris.shadow.asm'
+    relocate 'com.github.benmanes.caffeine', 'art.arcane.iris.shadow.caffeine'
+    relocate 'com.googlecode.concurrentlinkedhashmap', 'art.arcane.iris.shadow.clhm'
+    relocate 'com.dfsek.paralithic', 'art.arcane.iris.shadow.paralithic'
+    relocate 'org.zeroturnaround.zip', 'art.arcane.iris.shadow.ztzip'
+    relocate 'com.moandjiezana.toml', 'art.arcane.iris.shadow.toml'
+    relocate 'net.jpountz', 'art.arcane.iris.shadow.jpountz'
+}
+
+reobf { shadowJar {} }
+tasks.named('shadowJar') { finalizedBy 'reobfShadowJar' }

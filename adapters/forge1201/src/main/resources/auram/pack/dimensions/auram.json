@@ -1,0 +1,17 @@
+{
+  "name": "Auram",
+  "version": 1,
+  "mode": {"type": "OVERWORLD"},
+  "dimensionHeight": {"min": -64, "max": 320},
+  "logicalHeight": 384,
+  "fluidHeight": 62,
+  "regions": ["tidewater"],
+  "landChance": 0,
+  "bedrock": true,
+  "rockPalette": {"palette": [{"block": "minecraft:stone"}]},
+  "fluidPalette": {"palette": [{"block": "minecraft:water"}]},
+  "carvingEnabled": false,
+  "decorate": false,
+  "postProcessing": false,
+  "importedFeatures": {"enabled": false, "mods": false}
+}

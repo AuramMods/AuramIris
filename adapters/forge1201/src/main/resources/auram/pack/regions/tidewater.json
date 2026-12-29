@@ -1,0 +1,7 @@
+{
+  "name": "Tidewater",
+  "landBiomes": ["downs"],
+  "seaBiomes": ["strand"],
+  "shoreBiomes": ["strand"],
+  "caveBiomes": ["downs"]
+}

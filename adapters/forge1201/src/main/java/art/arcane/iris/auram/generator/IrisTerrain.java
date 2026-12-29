@@ -1,0 +1,128 @@
+package art.arcane.iris.auram.generator;
+
+import art.arcane.iris.auram.engine.AuramEngine;
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.LevelResource;
+
+/** Per-save terrain shared by structure queries and the NOISE step. */
+final class IrisTerrain implements AutoCloseable {
+    // At most 24 MiB of compressed block references (64 vanilla or 22 tall chunks).
+    private static final int CACHE_LAYERS = 64 * 384;
+    private static final int MAX_STATES = 4096;
+    private final LinkedHashMap<Long, Snapshot> chunks = new LinkedHashMap<>(64, 0.75f, true);
+    private final Map<String, BlockState> palette = new HashMap<>();
+    private int minY;
+    private int height;
+    private int capacity;
+    private AuramEngine engine;
+    private HolderLookup<Block> registry;
+
+    synchronized void bind(ServerLevel level) {
+        if (engine != null) {
+            throw new IllegalStateException("Iris generator already bound");
+        }
+        Path world = level.getServer().getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
+        registry = level.registryAccess().lookupOrThrow(Registries.BLOCK);
+        minY = level.getMinBuildHeight();
+        height = level.getHeight();
+        capacity = Math.max(1, CACHE_LAYERS / height);
+        engine = AuramEngine.open(world, level.getSeed(), minY, height, level.dimensionType().logicalHeight());
+    }
+
+    // The engine contract does not promise reentrancy or retained buffer ownership.
+    // Serialize misses through the copy, then allow concurrent reads and section writes.
+    synchronized Snapshot chunk(int chunkX, int chunkZ) {
+        if (engine == null) {
+            throw new IllegalStateException("Iris terrain requested outside the Overworld lifetime");
+        }
+        long key = ChunkPos.asLong(chunkX, chunkZ);
+        Snapshot cached = chunks.get(key);
+        if (cached != null) {
+            return cached;
+        }
+
+        AuramEngine.Terrain terrain = engine.generate(chunkX, chunkZ);
+        BlockState[] blocks = new BlockState[height * 256];
+        for (int y = minY; y < minY + height; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    String name = terrain.block(x, y, z);
+                    BlockState state = palette.get(name);
+                    if (state == null) {
+                        try {
+                            state = parse(name);
+                        } catch (CommandSyntaxException | IllegalArgumentException e) {
+                            throw new IllegalArgumentException("Invalid Iris block state " + name + " at "
+                                    + (chunkX * 16 + x) + ", " + y + ", " + (chunkZ * 16 + z), e);
+                        }
+                        if (palette.size() >= MAX_STATES) {
+                            palette.clear();
+                        }
+                        palette.put(name, state);
+                    }
+                    blocks[index(x, y - minY, z)] = state;
+                }
+            }
+        }
+        Snapshot snapshot = new Snapshot(minY, blocks);
+        if (chunks.size() >= capacity) {
+            chunks.remove(chunks.keySet().iterator().next());
+        }
+        chunks.put(key, snapshot);
+        return snapshot;
+    }
+
+    private BlockState parse(String name) throws CommandSyntaxException {
+        if (name == null || name.isEmpty()) {
+            throw new IllegalArgumentException("Missing block state");
+        }
+        StringReader input = new StringReader(name);
+        BlockState state = BlockStateParser.parseForBlock(registry, input, false).blockState();
+        if (input.canRead()) {
+            throw new IllegalArgumentException("Trailing data in block state");
+        }
+        return state;
+    }
+
+    private static int index(int x, int localY, int z) {
+        return localY * 256 + z * 16 + x;
+    }
+
+    static final class Snapshot {
+        private final int minY;
+        private final BlockState[] blocks;
+
+        private Snapshot(int minY, BlockState[] blocks) {
+            this.minY = minY;
+            this.blocks = blocks;
+        }
+
+        BlockState block(int x, int y, int z) {
+            return blocks[index(x, y - minY, z)];
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        chunks.clear();
+        palette.clear();
+        registry = null;
+        if (engine != null) {
+            AuramEngine current = engine;
+            engine = null;
+            current.close();
+        }
+    }
+}
