@@ -38,6 +38,7 @@ public final class BiomeSurveySmoke {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         BiomeSurvey.register(); // Inert without opt-in, even outside a Forge runtime.
+        checkFingerprints();
         var points = new HashSet<ChunkPos>();
         for (int i = 1; i <= 16384; i++) {
             ChunkPos pos = SurveyRun.point(i);
@@ -64,7 +65,9 @@ public final class BiomeSurveySmoke {
 
         var stopped = new SurveyRun(seed, source, sampler, List.of(), 100, 60, time::get);
         time.addAndGet(TimeUnit.SECONDS.toNanos(135));
-        require(stopped.result("stopping").get("elapsedMillis").getAsLong() == 0, "no sampling ticks");
+        var early = stopped.result("stopping");
+        require(early.get("elapsedMillis").getAsLong() == 0, "no sampling ticks");
+        require(early.getAsJsonObject("assignments").getAsJsonArray("rows").isEmpty(), "rows before first tick");
 
         time.set(0);
         var partial = new SurveyRun(seed, source, sampler, List.of(rings), 20000, 0, time::get);
@@ -73,6 +76,9 @@ public final class BiomeSurveySmoke {
         require(partial.tick() && partial.columns == 32, "timeout");
         var timeout = partial.result("timeout");
         require(timeout.get("randomSpreadAttempts").getAsInt() == 0, "ring placement");
+        var prefix = timeout.getAsJsonObject("assignments");
+        require(prefix.getAsJsonArray("rows").size() == 32 && prefix.get("all").equals(prefix.get("lattice")),
+                "timed out prefix");
         var capped = new SurveyRun(seed, source, sampler, List.of(), 100, Integer.MAX_VALUE, time::get);
         require(capped.report.get("timeoutSeconds").getAsInt() == 1200 && !capped.tick(), "timeout cap");
         time.addAndGet(TimeUnit.SECONDS.toNanos(1199));
@@ -115,6 +121,41 @@ public final class BiomeSurveySmoke {
         var pos = new ChunkPos(hint.get("chunkX").getAsInt(), hint.get("chunkZ").getAsInt());
         var spread = (RandomSpreadStructurePlacement) villages.value().placement();
         require(pos.equals(spread.getPotentialStructureChunk(seed, pos.x, pos.z)), "random spread");
+        var trace = report.getAsJsonObject("assignments");
+        var palette = trace.getAsJsonArray("palette");
+        var rows = trace.getAsJsonArray("rows");
+        require(rows.size() == 513 && palette.size() == observed.size(), "assignment count");
+        int attempts = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i).getAsJsonArray();
+            ChunkPos expected;
+            if (i % 8 == 7) {
+                require(row.size() == 5 && row.get(4).getAsInt() == 0, "village set index");
+                var anchor = SurveyRun.point(++attempts);
+                expected = spread.getPotentialStructureChunk(seed, anchor.x >> 3, anchor.z >> 3);
+            } else {
+                require(row.size() == 4, "lattice row");
+                expected = SurveyRun.point(i - attempts + 1);
+            }
+            require(row.get(0).getAsInt() == expected.x && row.get(1).getAsInt() == expected.z, "traversal");
+            for (int j = 2; j <= 3; j++) {
+                var actual = source.getNoiseBiome(expected.x * 4 + 2, j == 2 ? 16 : -8, expected.z * 4 + 2, sampler);
+                String decoded = palette.get(row.get(j).getAsInt()).getAsString();
+                require(decoded.equals(actual.unwrapKey().orElseThrow().location().toString()), "decoded biome");
+            }
+        }
+        require(trace.getAsJsonObject("randomSpread").get("columns").getAsInt() == attempts, "spread count");
+        var plain = new SurveyRun(seed, source, sampler, List.of(), 513 - attempts, 60, time::get);
+        var same = new SurveyRun(seed, source, sampler, List.of(villages, rings), 513, 60, time::get);
+        for (int i = 0; i < 17; i++) {
+            plain.tick();
+            same.tick();
+        }
+        require(trace.get("lattice").equals(plain.result("complete").getAsJsonObject("assignments").get("all")),
+                "independent lattice");
+        require(trace.equals(same.result("complete").get("assignments")), "repeat traversal");
+        System.out.println("PASS ordered assignments " + trace.get("all"));
+
         var biome = source.getNoiseBiome(pos.x * 4 + 2, 16, pos.z * 4 + 2, sampler);
         require(villages.value().structures().stream().anyMatch(entry -> entry.structure().value().biomes().contains(biome)
                 && entry.structure().is(ResourceLocation.tryParse(hint.get("eligibleMember").getAsString()))), "eligibility");
@@ -137,6 +178,36 @@ public final class BiomeSurveySmoke {
         }
         System.out.println("PASS points=" + points.size() + " sampled=" + observed.size() + " possible="
                 + source.possibleBiomes().size() + " village candidate=" + hint);
+    }
+
+    private static void checkFingerprints() {
+        // Same counts and first examples, but swap the final two surface assignments.
+        var original = new SurveyAssignments();
+        var swapped = new SurveyAssignments();
+        var reversed = new SurveyAssignments();
+        for (var trace : List.of(original, swapped, reversed)) {
+            trace.add(-1024, 682, "a:one", "c:deep", -1);
+            trace.add(1536, 227, "b:two", "c:deep", -1);
+        }
+        original.add(-4, -9, "a:one", "c:deep", 0);
+        original.add(5, 10, "b:two", "c:deep", 0);
+        swapped.add(-4, -9, "b:two", "c:deep", 0);
+        swapped.add(5, 10, "a:one", "c:deep", 0);
+        reversed.add(5, 10, "b:two", "c:deep", 0);
+        reversed.add(-4, -9, "a:one", "c:deep", 0);
+        var first = original.finish();
+        var second = swapped.finish();
+        var third = reversed.finish();
+        var all = first.getAsJsonObject("all");
+        require(all.get("atY64Sha256").getAsString().equals(
+                "e9da1d142eb943d4a058197eed84db998c9061a80d219092185095cbfb54c64a"), "surface encoding");
+        require(all.get("atY-32Sha256").getAsString().equals(
+                "fcc82f06e04c3151c35731877605137d6af811c8ec7c11534f857f4d22ec35f2"), "deep encoding");
+        require(!all.get("atY64Sha256").equals(second.getAsJsonObject("all").get("atY64Sha256")), "swapped IDs");
+        require(all.get("atY-32Sha256").equals(second.getAsJsonObject("all").get("atY-32Sha256")), "height isolation");
+        require(first.get("lattice").equals(second.get("lattice"))
+                && !first.get("randomSpread").equals(second.get("randomSpread")), "spread isolation");
+        require(!all.get("atY-32Sha256").equals(third.getAsJsonObject("all").get("atY-32Sha256")), "ordered coordinates");
     }
 
     // RegistrySetBuilder leaves tags empty. Read vanilla village membership from the 1.20.1 jar.

@@ -27,6 +27,7 @@ final class SurveyRun {
     private final JsonObject candidates = new JsonObject();
     private final JsonObject surface = new JsonObject();
     private final JsonObject underground = new JsonObject();
+    private final SurveyAssignments assignments = new SurveyAssignments();
     private Long firstTickNanos;
     private int attempts;
     final JsonObject report = new JsonObject();
@@ -82,12 +83,12 @@ final class SurveyRun {
     }
 
     private void sample() {
-        Holder<StructureSet> target = null;
+        int setIndex = -1;
         ChunkPos pos;
         // Reserve a bounded share of the same sample budget. Never run locate or exclusion checks.
         if (!targets.isEmpty() && columns % 8 == 7 && attempts < 256) {
-            target = targets.get(attempts % targets.size());
-            var placement = (RandomSpreadStructurePlacement) target.value().placement();
+            setIndex = attempts % targets.size();
+            var placement = (RandomSpreadStructurePlacement) targets.get(setIndex).value().placement();
             var anchor = point(attempts / targets.size() + 1);
             pos = placement.getPotentialStructureChunk(seed, anchor.x >> 3, anchor.z >> 3);
         } else {
@@ -97,12 +98,15 @@ final class SurveyRun {
         int z = QuartPos.fromBlock(pos.getMiddleBlockZ());
         Holder<Biome> upper = source.getNoiseBiome(x, QuartPos.fromBlock(64), z, sampler);
         Holder<Biome> lower = source.getNoiseBiome(x, QuartPos.fromBlock(-32), z, sampler);
-        if (target != null) {
-            suggest(target, pos, upper);
+        if (setIndex >= 0) {
+            suggest(targets.get(setIndex), pos, upper);
             attempts++;
         }
-        observe(surface, id(upper), pos);
-        observe(underground, id(lower), pos);
+        String upperId = id(upper);
+        String lowerId = id(lower);
+        observe(surface, upperId, pos);
+        observe(underground, lowerId, pos);
+        assignments.add(pos.x, pos.z, upperId, lowerId, setIndex);
     }
 
     private void suggest(Holder<StructureSet> target, ChunkPos pos, Holder<Biome> biome) {
@@ -179,6 +183,9 @@ final class SurveyRun {
         report.add("atY-32", underground);
         report.addProperty("randomSpreadAttempts", attempts);
         report.add("randomSpreadCandidates", candidates);
+        if (!report.has("assignments")) {
+            report.add("assignments", assignments.finish());
+        }
         return report;
     }
 }

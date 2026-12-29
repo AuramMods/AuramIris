@@ -30,6 +30,43 @@ jq '.["atY-32"], .randomSpreadSets, .randomSpreadCandidates' "$report"
 * The base sequence uses Halton bases 2 and 3 over chunks −2,048 through 2,047 on each axis. When structures are enabled, up to 256 columns (every eighth) instead sample random-spread candidates. The anchor chunks for those placements span −256 through 255. Placements can shift them outside that interval or revisit a chunk. Counts are for choosing targets and do not estimate biome area.
 * `randomSpreadSets` lists up to eight live possible sets using vanilla random-spread placement, prioritizing villages and modded sets. The survey skips subclasses and rings. `randomSpreadAttempts` counts these columns. Each entry in `randomSpreadCandidates` records the first potential chunk with a set member accepting the sampled Y=64 biome. The survey does not test frequency, exclusions, weighted choice, actual generation position, terrain or successful starts. Verify placement separately on fresh chunks using the same seed and pack. For feature targets, join the observed IDs to the optional worldgen census and inspect generated blocks.
 
+## Compare two boots
+
+Keep a copy of each survey before the next launch replaces it. Compare complete runs with the same seed, generator, pack and sample count. Each schema 1 report now adds `assignments`. Earlier reports only retain counts and first examples, so they cannot reconstruct every sample.
+
+```sh
+jq '.assignments | {all, lattice, randomSpread}' fresh.json restart.json
+```
+
+Each group gives `columns`, `atY64Sha256` and `atY-32Sha256`. Start with `lattice` to compare the same Halton points independently of structure placements. The `randomSpread` group covers all attempted placements, even without a biome match. Different sets or spacing can move those points. The `all` group follows the actual interleaved order. A digest change can reflect either coordinates or IDs. When one run has no eligible sets, more of its budget goes to the lattice. Compare the common lattice prefix in that case or for partial runs.
+
+`assignments.rows` has one row per completed column in visit order. A four-element row is `[chunkX, chunkZ, indexAtY64, indexAtYMinus32]`. A fifth element gives the zero-based index in `randomSpreadSets` for a placement attempt. Decode both biome indices against that report's own zero-based `assignments.palette`. Repeated visits remain separate. Each SHA-256 hashes the ordered UTF-8 records `chunkX\tchunkZ\tblockY\tbiomeId\n` for that group and height, with signed decimal coordinates, literal tabs and one LF. Hashes use full IDs, independent of palette order. The seed and set names are reported separately.
+
+To print the exact live biome differences at matching lattice coordinates for both heights, run the following from the directory containing the two copies.
+
+```sh
+python3 - fresh.json restart.json <<'PY'
+import json, sys
+
+def lattice(path):
+    with open(path) as stream:
+        trace = json.load(stream)["assignments"]
+    ids = trace["palette"]
+    return [(row[:2], ids[row[2]], ids[row[3]]) for row in trace["rows"] if len(row) == 4]
+
+before, after = map(lattice, sys.argv[1:])
+print("Lattice lengths", len(before), len(after))
+for a, b in zip(before, after):
+    if a[0] != b[0]:
+        raise ValueError(f"Different points {a[0]} and {b[0]}")
+    for i, y in [(1, 64), (2, -32)]:
+        if a[i] != b[i]:
+            print(*a[0], y, a[i], b[i])
+PY
+```
+
+These observations describe the live source. Use a FULL probe or saved chunk data to check persisted biomes separately.
+
 ## Standalone Java 17 smoke test
 
 From the Forge adapter directory, point `FORGE_CP` at the mapped Forge 47.4.10 compile classpath string and `VANILLA` at the official-name Minecraft 1.20.1 jar with vanilla data. Use Java 17 and set `TMPDIR` to an absolute private scratch directory. The test starts no server or client.
