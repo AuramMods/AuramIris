@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.function.IntBinaryOperator;
 
 /** Opt-in noise biome observations. Never request chunks, heightmaps or structure starts. */
 public final class BiomeSurvey {
@@ -38,6 +39,10 @@ public final class BiomeSurvey {
         MinecraftForge.EVENT_BUS.addListener(survey::stopped);
     }
 
+    static boolean profileEnabled(String generatorId) {
+        return Boolean.getBoolean(PROPERTY + ".profile") && "irisworldgen:iris".equals(generatorId);
+    }
+
     private void start(ServerStartedEvent event) {
         try {
             var level = event.getServer().overworld();
@@ -45,12 +50,15 @@ public final class BiomeSurvey {
             var generator = chunks.getGenerator();
             // Match ServerLevel.getUncachedNoiseBiome, including any provider installed during startup.
             boolean structures = event.getServer().getWorldData().worldGenOptions().generateStructures();
+            String generatorId = generator.getTypeNameForDataFixer()
+                    .map(key -> key.location().toString()).orElse("@unregistered");
+            var profile = profileEnabled(generatorId) && generator instanceof IntBinaryOperator ground
+                    ? new SurveyProfile(ground, generator.getSeaLevel()) : null;
             var run = new SurveyRun(level.getSeed(), generator.getBiomeSource(), chunks.randomState().sampler(),
                     structures ? chunks.getGeneratorState().possibleStructureSets() : List.of(),
                     Integer.getInteger(PROPERTY + ".samples", 4096),
-                    Integer.getInteger(PROPERTY + ".timeoutSeconds", 60), System::nanoTime);
-            run.report.addProperty("generator", generator.getTypeNameForDataFixer()
-                    .map(key -> key.location().toString()).orElse("@unregistered"));
+                    Integer.getInteger(PROPERTY + ".timeoutSeconds", 60), System::nanoTime, profile);
+            run.report.addProperty("generator", generatorId);
             run.report.addProperty("generatorClass", generator.getClass().getName());
             run.report.addProperty("generateStructures", structures);
             output = event.getServer().getWorldPath(LevelResource.ROOT).resolve("auramiris/diagnostics/biome-survey.json");
@@ -68,7 +76,7 @@ public final class BiomeSurvey {
         }
         try {
             if (active.tick()) {
-                finish(active.columns == active.limit ? "complete" : "timeout");
+                finish(active.complete() ? "complete" : "timeout");
             }
         } catch (RuntimeException failure) {
             LogUtils.getLogger().error("AURAMIRIS_SURVEY_FAILED sampling biomes", failure);

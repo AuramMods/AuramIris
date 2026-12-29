@@ -2,6 +2,7 @@ package art.arcane.iris.auram.survey;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import net.minecraft.world.level.ChunkPos;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -36,6 +37,11 @@ final class SurveyAssignments {
         byte[] underground = (prefix + "-32\t" + lower + "\n").getBytes(StandardCharsets.UTF_8);
         all.update(surface, underground);
         (setIndex < 0 ? lattice : randomSpread).update(surface, underground);
+    }
+
+    ChunkPos position(int visit) {
+        var row = rows.get(visit).getAsJsonArray();
+        return new ChunkPos(row.get(0).getAsInt(), row.get(1).getAsInt());
     }
 
     private int index(String id) {

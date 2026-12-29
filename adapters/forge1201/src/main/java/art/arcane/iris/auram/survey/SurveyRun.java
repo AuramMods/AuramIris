@@ -28,6 +28,7 @@ final class SurveyRun {
     private final JsonObject surface = new JsonObject();
     private final JsonObject underground = new JsonObject();
     private final SurveyAssignments assignments = new SurveyAssignments();
+    private final SurveyProfile profile;
     private Long firstTickNanos;
     private int attempts;
     final JsonObject report = new JsonObject();
@@ -36,10 +37,16 @@ final class SurveyRun {
 
     SurveyRun(long seed, BiomeSource source, Climate.Sampler sampler, List<Holder<StructureSet>> sets,
               int samples, int timeoutSeconds, LongSupplier clock) {
+        this(seed, source, sampler, sets, samples, timeoutSeconds, clock, null);
+    }
+
+    SurveyRun(long seed, BiomeSource source, Climate.Sampler sampler, List<Holder<StructureSet>> sets,
+              int samples, int timeoutSeconds, LongSupplier clock, SurveyProfile profile) {
         this.seed = seed;
         this.source = source;
         this.sampler = sampler;
         this.clock = clock;
+        this.profile = profile;
         limit = Math.max(1, Math.min(16384, samples));
         timeout = TimeUnit.SECONDS.toNanos(Math.max(1, Math.min(1200, timeoutSeconds)));
         targets = sets.stream()
@@ -68,7 +75,7 @@ final class SurveyRun {
         if (firstTickNanos == null) {
             firstTickNanos = start;
         }
-        for (int i = 0; i < 32 && columns < limit; i++) {
+        for (int i = 0; i < 32 && !complete(); i++) {
             long now = clock.getAsLong();
             if (now - firstTickNanos >= timeout) {
                 return true;
@@ -76,10 +83,19 @@ final class SurveyRun {
             if (now - start >= 2_000_000L) {
                 break;
             }
-            sample();
-            columns++;
+            if (columns < limit) {
+                sample();
+                columns++;
+            } else {
+                // Preserve provider query history for the paired pass, including repeated placements.
+                profile.sample(assignments.position(profile.size()), source, sampler);
+            }
         }
-        return columns == limit;
+        return complete();
+    }
+
+    boolean complete() {
+        return columns == limit && (profile == null || profile.size() == limit);
     }
 
     private void sample() {
@@ -133,7 +149,7 @@ final class SurveyRun {
         return key.startsWith("minecraft:") ? 4 : 3;
     }
 
-    private static String id(Holder<?> holder) {
+    static String id(Holder<?> holder) {
         return holder.unwrapKey().map(key -> key.location().toString()).orElse("@unregistered");
     }
 
@@ -185,6 +201,9 @@ final class SurveyRun {
         report.add("randomSpreadCandidates", candidates);
         if (!report.has("assignments")) {
             report.add("assignments", assignments.finish());
+        }
+        if (profile != null) {
+            report.add("profile", profile.result());
         }
         return report;
     }
