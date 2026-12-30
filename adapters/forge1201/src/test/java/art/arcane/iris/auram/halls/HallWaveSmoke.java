@@ -1,10 +1,15 @@
 package art.arcane.iris.auram.halls;
 
 import com.google.gson.JsonParser;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.TagParser;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingDropsEvent;
@@ -31,6 +36,8 @@ public final class HallWaveSmoke {
     private HallWaveSmoke() {}
 
     public static void main(String[] args) throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
         Map<String, List<CompoundTag>> profiles = new HashMap<>();
         try (var input = args.length > 0 ? Files.newInputStream(Path.of(args[0]))
                 : Objects.requireNonNull(HallWaveSmoke.class.getResourceAsStream("/META-INF/auramiris/overworld-4024.zip"));
@@ -43,6 +50,7 @@ public final class HallWaveSmoke {
                 var snippet = JsonParser.parseString(new String(zip.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
                 for (var option : snippet.getAsJsonObject("replace").getAsJsonArray("palette")) {
                     var tile = TagParser.parseTag(option.getAsJsonObject().get("tileData").toString());
+                    checkRetention(tile);
                     profiles.computeIfAbsent(key, ignored -> new ArrayList<>()).add(tile);
                     var normal = HallWaveConfig.read(tile.getCompound("normal_config"), false);
                     var hard = HallWaveConfig.read(tile.getCompound("ominous_config"), true);
@@ -72,6 +80,52 @@ public final class HallWaveSmoke {
         deathTiming(profiles.get("common-melee").get(0));
         invalidData(breeze, normal, hard);
         System.out.println("PASS HallWaveSmoke");
+    }
+
+    private static void checkRetention(CompoundTag tile) {
+        // engineSmoke17 uses vanilla registries. Exercise the real hall entity with
+        // an available carrier type, without initializing Forge deferred registers.
+        var pos = new BlockPos(-583, 44, -1058);
+        var state = Blocks.SPAWNER.defaultBlockState();
+        var entity = new HallSpawnerEntity(BlockEntityType.MOB_SPAWNER, pos, state);
+        var stamp = new CompoundTag();
+        stamp.putString("block", "irisworldgen:trial_spawner");
+        stamp.putLong("pos", pos.asLong());
+        var data = new CompoundTag();
+        data.put("irisworldgen:generated", stamp);
+        var promotion = new CompoundTag();
+        promotion.put("ForgeData", data);
+        entity.load(promotion);
+        var blank = entity.saveWithoutMetadata();
+        var missing = tile.copy();
+        missing.remove("normal_config");
+        check(!entity.applyGeneratedConfig(missing), "missing normal profile");
+        var malformed = tile.copy();
+        malformed.getCompound("ominous_config").putInt("ticks_between_spawn", 0);
+        check(!entity.applyGeneratedConfig(malformed), "rejected second profile");
+        var injected = tile.copy();
+        var normal = HallWaveConfig.read(tile.getCompound("normal_config"), false);
+        injected.put("irisworldgen:wave", new HallWave(normal, false, 7, A, 0).save());
+        injected.put("ForgeData", data.copy());
+        injected.getCompound("ForgeData").getCompound("irisworldgen:generated").putBoolean("tile", true);
+        check(!entity.applyGeneratedConfig(injected) && blank.equals(entity.saveWithoutMetadata()),
+                "invalid tile left partial state");
+
+        var payload = tile.copy();
+        payload.putString("tooltipData", "foreign");
+        payload.putString("ForgeData", "foreign");
+        payload.putString("ForgeCaps", "foreign");
+        check(entity.applyGeneratedConfig(payload), "valid spawner rejected after retry");
+        payload.getCompound("normal_config").remove("spawn_potentials");
+        var saved = entity.saveWithoutMetadata();
+        var expected = blank.copy();
+        expected.put("normal_config", tile.getCompound("normal_config").copy());
+        expected.put("ominous_config", tile.getCompound("ominous_config").copy());
+        check(expected.equals(saved), "spawner fields lost, aliased or injected");
+        var restored = new HallSpawnerEntity(BlockEntityType.MOB_SPAWNER, pos, state);
+        restored.load(saved);
+        check(!restored.applyGeneratedConfig(tile) && expected.equals(restored.saveWithoutMetadata()),
+                "spawner config lost or overwritten after reload");
     }
 
     private static void progression(HallWaveConfig normal, HallWaveConfig hard) {

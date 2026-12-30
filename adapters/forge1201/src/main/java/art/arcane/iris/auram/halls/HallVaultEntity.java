@@ -17,7 +17,9 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.loot.LootDataType;
 import net.minecraft.world.level.storage.loot.LootParams;
@@ -31,9 +33,20 @@ import org.slf4j.Logger;
 public final class HallVaultEntity extends BlockEntity {
     private static final Logger LOGGER = LogUtils.getLogger();
     private final HallVaultClaims claims = new HallVaultClaims();
+    private final BooleanProperty ominous;
 
     public HallVaultEntity(BlockPos pos, BlockState state) {
-        super(ProvingHalls.VAULT_TYPE.get(), pos, state);
+        this(ProvingHalls.VAULT_TYPE.get(), pos, state, ProvingHalls.OMINOUS);
+    }
+
+    HallVaultEntity(BlockEntityType<?> type, BlockPos pos, BlockState state, BooleanProperty ominous) {
+        super(type, pos, state);
+        this.ominous = ominous;
+    }
+
+    /** Keep the generated receipt, capabilities and other mods' live fields untouched. */
+    public boolean applyGeneratedConfig(CompoundTag payload) {
+        return claims.applyGeneratedConfig(payload, tier(), this::saveWithoutMetadata);
     }
 
     @Override
@@ -50,7 +63,7 @@ public final class HallVaultEntity extends BlockEntity {
 
     private Tier tier() {
         if (!getType().isValid(getBlockState())) return null;
-        return getBlockState().getValue(ProvingHalls.OMINOUS) ? Tier.OMINOUS : Tier.NORMAL;
+        return getBlockState().getValue(ominous) ? Tier.OMINOUS : Tier.NORMAL;
     }
 
     public InteractionResult unlock(Player player, InteractionHand hand) {

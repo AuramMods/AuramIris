@@ -53,7 +53,17 @@ public final class ForgeTileLootCallbacksSmoke {
         require(code.contains("level.getBlockEntity(pos)"), "tile uses resident block entity");
         require(code.contains("!live.equals(expected)"), "tile refuses player/mod state replacement");
         require(code.contains("sameMaterial(request.tile(), live)"), "tile validates material identity");
-        require(code.contains("entity.load(payload)"), "tile loads native NBT");
+        int guard = code.indexOf("ForgeGeneratedEntity.authorizedHallEntity(entity, pos)");
+        int dispatch = code.indexOf("if (hallBlock) {", guard);
+        int nativeLoad = code.indexOf("entity.load(payload)", dispatch);
+        int update = code.indexOf("entity.setChanged()", dispatch);
+        require(guard >= 0 && dispatch > guard && nativeLoad > dispatch && update > nativeLoad,
+                "hall ownership before config and native tile handling");
+        String hall = code.substring(dispatch, nativeLoad);
+        require(hall.contains("spawner.applyGeneratedConfig(payload)")
+                && hall.contains("vault.applyGeneratedConfig(payload)")
+                && hall.contains("if (!retained) return DeferredChunkWriteProcessor.ApplyResult.DEFERRED;")
+                && hall.contains("} else {"), "rejected hall tiles retry without generic load");
         require(code.contains("return DeferredChunkWriteProcessor.ApplyResult.DEFERRED"),
                 "tile has retry result");
     }

@@ -9,7 +9,7 @@ Use Minecraft Java 1.20.1, Forge 47.4.10 and Java 17. Install `AuramIris-5.3.0.j
 - **Single-player** — Choose **Create New World → World → Auram Iris**. The preset starts with **Bundled Overworld**.
 - **Dedicated server** — Set an unused `level-name` and `level-type=irisworldgen:auram` in `server.properties` before the first start. This selects the bundled pack.
 
-The Nether, End and mod dimensions keep their own generators. Updating JARs or changing `level-type` does not convert existing saves. Back up the whole save before upgrading.
+Iris replaces only the Overworld generator. See the Witchery Dream caveat below. Updating JARs or changing `level-type` does not convert existing saves. Back up the whole save before upgrading.
 
 Use `/iris` or `/iris help` for help. `/iris status` shows the current dimension's generator, biome source and Iris activity, including from the console. In an Iris Overworld, `/iris here` shows your terrain profile, raw bed and water data and in-game biome. At unloaded chunk boundaries the biome may be unavailable.
 
@@ -18,25 +18,34 @@ Use `/iris` or `/iris help` for help. `/iris status` shows the current dimension
 Run Studio commands directly in private single-player chat as the local owner. No cheats are needed. Dedicated servers, LAN worlds, guests, consoles and command blocks cannot use Studio.
 
 1. From a Normal or Iris Overworld, run `/iris studio` or `/iris studio open`. Click **[Open Iris Studio]** in chat, then **Pair** in the browser on this computer. Keep the world open.
-2. Studio opens `overworld`, initially copied from the bundled pack. Your profile reuses this project across worlds. The open world supplies the preview seed, even if it uses a different pack.
-3. Edit a file in **Pack**. **Draft saved** means the browser saved it locally. Under **Iris → Server changes**, review the files, resolve conflicts and choose **Apply to server**. This saves the project and reloads the isolated preview. The running world's generator and chunks stay untouched.
-4. Check `/iris studio status` for the ready revision. If you see **Studio world not reloaded**, edits may already be on disk. Correct the project and apply again.
-5. Under **Iris → Iris checks**, enter **Chunk X** and **Chunk Z** and choose **Generate chunk**. Each index ranges from −1875000 to 1874999. In chat, `/iris studio preview -1 0` reports the top non-air block and Iris biome at that chunk's center.
+2. Studio copies the bundled 4024 pack into your `overworld` project on first use. Your profile shares it across worlds. The open world supplies the preview seed. Other Iris packs are unsupported here.
+3. Edit a file in **Pack**. **Draft saved** means the browser saved it locally. In **Iris → Server changes**, review the files, resolve conflicts and choose **Apply to server**. This saves the project and reloads only the isolated preview. The running world's generator and chunks stay untouched.
+4. Wait for `/iris studio status` to report a ready revision. In **Iris → Iris checks**, enter **Chunk X** and **Chunk Z** and choose **Generate chunk**. Each index ranges from −1875000 to 1874999. In chat, `/iris studio preview -1 0` samples the top non-air block and Iris biome at that chunk’s center.
 
-**Keep the one-time link private.** It grants read and edit access through a local loopback connection. Never share the URL or screenshots of it. Run `/iris studio stop` to revoke access. Leaving the world or opening it to LAN also ends the session. Rerun `/iris studio` for a fresh link.
+**Keep the one-time link private.** It grants local read and edit access. Never share the URL or screenshots of it. Run `/iris studio stop` to revoke access or `/iris studio` for a fresh link. Leaving the world or opening it to LAN also ends the session.
 
-### Compare an edit
+### Try a terrain edit
 
 **Generate chunk** uses the Iris engine before native decoration. Browser maps and 3D world views are estimates. For textures, use **Textures offline → Choose client JAR** with the original Minecraft Java 1.20.1 client JAR.
 
-Open a world with seed `104729` and generate chunk (0, 0) in Studio. In `biomes/ocean/dark-depth-ocean.json`, raise the `underwater` generator's `min` from −80 to −48 and `max` from −70 to −38. Apply, generate again and compare the seabed. The chat sample may still show water at Y 62. To undo, restore both values and apply again.
+1. Open a world with seed `104729`. In Studio, generate chunks (0, 0) and (−1, 0).
+2. In `biomes/ocean/dark-depth-ocean.json`, change the `underwater` generator's `min` from `-80` to `-48` and `max` from `-70` to `-38`. Apply, regenerate and compare the seabed below the water. Chat may still show water at Y 62.
+3. To undo, restore both original values and apply again. Any export made before undo keeps its own copy.
+
+In a standalone Studio preview, all 512 seabed columns rose. Median floor height went from Y 4 to 12 in (0, 0) and Y 10 to 17 in (−1, 0). Undo restored every sampled block and biome. In-game results can differ after modded generation.
+
+### If Studio reports a missing biome
+
+Forge must already have the biome registered. Changing `skyColor` from `#B0B8E2` to `#B0B8E3` in `biomes/estranged/candlewood-grove.json` gives Candlewood Grove a new biome ID. If you see **Studio world not reloaded**, the edit may already be saved. Studio retains the last working preview if available and blocks export.
+
+Restore `#B0B8E2` and choose **Apply to server** again. You can still adjust the `woodland` height range from 9–31 to 13–35 in that file. Keeping a new biome definition requires rebuilding the biome resources and restarting with them installed.
 
 ### Use an export in a new world
 
-1. When the latest applied preview is ready, run `/iris studio export`. Browser-only edits are excluded. Export checks world bounds, registered biomes and tags. Changes requiring new registrations can fail this check.
+1. Once the latest applied preview is ready, run `/iris studio export`. Export excludes browser-only edits and checks world bounds, biome definitions and tags against the installed pack.
 2. Wait for the revision, fingerprint and preview seed in chat. Identical exports reuse the original recorded seed. Stop Studio and leave the world.
-3. In **Create New World → World → Auram Iris → Customize**, match **Revision** and **Pack** to the first 12 characters of the revision and fingerprint. Select the row. To match the recorded seed, click **Copy seed**. Confirm with **Use** followed by the revision prefix, then paste the copied seed on the **World** tab. Pack selection alone leaves the seed unchanged.
-4. Only this new world uses the selection. Changing data packs or using **Re-Create** can reset it. Reselect the export if prompted. For stock terrain select **Bundled Overworld → Use bundled**.
+3. In **Create New World → World → Auram Iris → Customize**, match **Revision** and **Pack** to the first 12 characters of the revision and fingerprint. Select the row. To match the seed, click **Copy seed** before confirming with **Use** and the revision prefix. Paste it on the **World** tab. Selection alone leaves the seed unchanged.
+4. The selection applies only to this new world. Recheck **Customize** after data pack changes, **Re-Create** or a failed export copy during world creation. For stock terrain choose **Bundled Overworld → Use bundled**.
 
 ## Backups and recovery
 
@@ -56,9 +65,11 @@ The saved `auram_pack` is `overworld` for bundled terrain or `studio-v2-<fingerp
 
 Iris generates terrain, layers, caves and objects from Y −64 through 1023. Native structure and feature passes still run. The biome source preserves modded selections, Deep Dark, Lush Caves, Dripstone Caves and some vanilla regions. Your biome can differ from the Iris preview. Features requiring particular biomes or materials may be rare or absent.
 
-Proving Halls use custom trial spawners, vaults and keys for 1.20.1. Barrels replace loot-bearing pots and tridents substitute for maces. Encounters and loot differ from later Minecraft versions.
+Dedicated Auram tests created, saved and reopened both world types. Sampled blocks and biomes matched across the first restart in nine Iris and ten Normal chunks. Iris and modded biomes coexisted in the Iris sample. Iris stayed inactive in Normal. Full progression remains unverified.
 
-An earlier dedicated Auram test saved both Iris and modded biomes. Distant generation took minutes and Streams Reflowing reported water-check timeouts. Studio and full progression were outside that test.
+- **Witchery Dream** listed 147 possible biomes on both Iris starts. Normal listed 417 on creation and 148 on restart. Only Normal included `terramity:scorched_caves` after restart. The effect on play is unknown.
+- **Proving Halls** use custom trial spawners, vaults and keys for 1.20.1. Nine sampled spawners and six vaults persisted without their expected configuration. Waves and rewards remain unverified. Barrels replace loot-bearing pots and tridents substitute for maces.
+- **Exploration** can be slow. An earlier test took minutes to generate distant chunks and logged Streams Reflowing water-check timeouts.
 
 ## Legacy pilot saves only
 

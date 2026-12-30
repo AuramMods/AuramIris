@@ -9,10 +9,15 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.BarrelBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 
 /** Exercise the production ledger on the offline adapter smoke classpath, without registering a mod. */
 public final class HallVaultSmoke {
@@ -40,6 +45,7 @@ public final class HallVaultSmoke {
 
         for (Tier tier : Tier.values()) {
             checkConfig(tier);
+            checkRetention(tier);
             // Stand-ins for the two item identities, which only exist under a mod loader.
             Item key = tier == Tier.NORMAL ? Items.STICK : Items.BLAZE_ROD;
             checkPayout(tier, key, pos, forge);
@@ -83,6 +89,70 @@ public final class HallVaultSmoke {
         local = config(tier, false);
         local.putString("other", "ignored?");
         require(!tier.accepts(local), "extra config fields");
+    }
+
+    private static void checkRetention(Tier tier) {
+        // Use a vanilla carrier and its boolean property on the offline classpath.
+        var pos = new BlockPos(-581, 44, -1058);
+        var state = Blocks.BARREL.defaultBlockState().setValue(BarrelBlock.OPEN, tier == Tier.OMINOUS);
+        var entity = new HallVaultEntity(BlockEntityType.BARREL, pos, state, BarrelBlock.OPEN);
+        var stamp = new CompoundTag();
+        stamp.putString("block", "irisworldgen:vault");
+        stamp.putLong("pos", pos.asLong());
+        var data = new CompoundTag();
+        data.put("irisworldgen:generated", stamp);
+        var foreign = new CompoundTag();
+        foreign.put("ForgeData", data);
+        foreign.put("ForgeCaps", new CompoundTag());
+        var tooltip = new CompoundTag();
+        tooltip.putBoolean("worldspace", false);
+        foreign.put("tooltipData", tooltip);
+        entity.load(foreign.copy());
+        var blank = entity.saveWithoutMetadata();
+        var expectedDisk = foreign.copy();
+        entity.saveAdditional(expectedDisk);
+        var payload = new CompoundTag();
+        payload.put("config", config(tier == Tier.NORMAL ? Tier.OMINOUS : Tier.NORMAL, false));
+        require(!entity.applyGeneratedConfig(payload), "wrong tier accepted");
+        payload.put("config", config(tier, false));
+        var injected = payload.copy();
+        var ids = new ListTag();
+        ids.add(NbtUtils.createUUID(FIRST));
+        injected.put("irisworldgen:claimed", ids);
+        injected.put("ForgeData", data.copy());
+        injected.getCompound("ForgeData").getCompound("irisworldgen:generated").putBoolean("tile", true);
+        require(!entity.applyGeneratedConfig(injected) && blank.equals(entity.saveWithoutMetadata()),
+                "tile injected claims or left partial data");
+
+        var ledger = new HallVaultClaims();
+        require(!ledger.applyGeneratedConfig(payload, tier, CompoundTag::new) && !ledger.configured(tier),
+                "missing save readback accepted");
+        var replacement = new CompoundTag();
+        replacement.putBoolean("worldspace", true);
+        payload.put("ForgeData", replacement.copy());
+        payload.put("ForgeCaps", replacement.copy());
+        payload.put("tooltipData", replacement);
+        require(entity.applyGeneratedConfig(payload), "valid vault retry rejected");
+        payload.getCompound("config").remove("loot_table");
+        var saved = entity.saveWithoutMetadata();
+        var expected = blank.copy();
+        expected.put("config", config(tier, false));
+        require(expected.equals(saved), "vault fields lost, aliased or injected");
+
+        // Vanilla's superclass does not write the mod fields. Supply the already
+        // serialized envelope and check the hall writer only contributes config.
+        var disk = foreign.copy();
+        entity.saveAdditional(disk);
+        expectedDisk.put("config", config(tier, false));
+        require(expectedDisk.equals(disk), "foreign save fields overwritten");
+        disk.getCompound("ForgeData").getCompound("irisworldgen:generated").putBoolean("tile", true);
+        disk.put("irisworldgen:claimed", ids.copy());
+        var restored = new HallVaultEntity(BlockEntityType.BARREL, pos, state, BarrelBlock.OPEN);
+        restored.load(disk);
+        require(!restored.applyGeneratedConfig(expected), "replaced a claimed vault");
+        var reloaded = restored.saveWithoutMetadata();
+        require(config(tier, false).equals(reloaded.get("config")) && ids.equals(reloaded.get("irisworldgen:claimed")),
+                "vault config or genuine claims lost on reload");
     }
 
     private static void checkPayout(Tier tier, Item key, BlockPos pos, CompoundTag forge) {

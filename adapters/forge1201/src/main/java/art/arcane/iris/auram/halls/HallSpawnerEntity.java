@@ -15,6 +15,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.entity.EntityTypeTest;
@@ -41,31 +42,65 @@ public final class HallSpawnerEntity extends BlockEntity {
     private HallWave wave;
 
     public HallSpawnerEntity(BlockPos pos, BlockState state) {
-        super(ProvingHalls.SPAWNER_TYPE.get(), pos, state);
+        this(ProvingHalls.SPAWNER_TYPE.get(), pos, state);
+    }
+
+    HallSpawnerEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+        super(type, pos, state);
     }
 
     @Override
     public void load(CompoundTag tag) {
         super.load(tag);
-        authored = null;
-        wave = null;
-        if (!tag.contains(NORMAL, Tag.TAG_COMPOUND) || !tag.contains(OMINOUS, Tag.TAG_COMPOUND)) return;
+        clearConfig();
+        if (!readConfig(tag) || !tag.contains(WAVE)) return;
+        if (!tag.contains("ForgeData", Tag.TAG_COMPOUND) || !generated()) {
+            clearConfig();
+            return;
+        }
         try {
-            normal = HallWaveConfig.read(tag.getCompound(NORMAL), false);
-            ominous = HallWaveConfig.read(tag.getCompound(OMINOUS), true);
-            if (tag.contains(WAVE)) {
-                // Only a disk save carries ForgeData. The tile callback strips it from authored input.
-                if (!tag.contains("ForgeData", Tag.TAG_COMPOUND) || !generated()) return;
-                wave = HallWave.load(tag.getCompound(WAVE), normal, ominous);
-            }
+            wave = HallWave.load(tag.getCompound(WAVE), normal, ominous);
+        } catch (IllegalArgumentException invalid) {
+            // Invalid receipts must never start a fresh payout cycle.
+            clearConfig();
+        }
+    }
+
+    /** Called only after the generated tile's ownership and pristine checks. */
+    public boolean applyGeneratedConfig(CompoundTag payload) {
+        if (authored != null || wave != null || payload.contains(WAVE) || !readConfig(payload)) return false;
+        boolean retained = false;
+        try {
+            CompoundTag saved = saveWithoutMetadata();
+            retained = authored.get(NORMAL).equals(saved.get(NORMAL))
+                    && authored.get(OMINOUS).equals(saved.get(OMINOUS));
+            return retained;
+        } finally {
+            if (!retained) clearConfig();
+        }
+    }
+
+    private boolean readConfig(CompoundTag tag) {
+        if (!tag.contains(NORMAL, Tag.TAG_COMPOUND) || !tag.contains(OMINOUS, Tag.TAG_COMPOUND)) return false;
+        try {
+            var normalConfig = HallWaveConfig.read(tag.getCompound(NORMAL), false);
+            var ominousConfig = HallWaveConfig.read(tag.getCompound(OMINOUS), true);
             authored = new CompoundTag();
             authored.put(NORMAL, tag.getCompound(NORMAL).copy());
             authored.put(OMINOUS, tag.getCompound(OMINOUS).copy());
+            normal = normalConfig;
+            ominous = ominousConfig;
+            return true;
         } catch (IllegalArgumentException invalid) {
-            // Stay inert. Invalid receipts must never start a fresh payout cycle.
-            authored = null;
-            wave = null;
+            return false;
         }
+    }
+
+    private void clearConfig() {
+        authored = null;
+        normal = null;
+        ominous = null;
+        wave = null;
     }
 
     @Override

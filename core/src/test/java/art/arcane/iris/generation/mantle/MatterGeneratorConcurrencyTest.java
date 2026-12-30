@@ -31,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Future;
 import java.util.concurrent.ForkJoinPool;
@@ -79,7 +80,9 @@ public class MatterGeneratorConcurrencyTest {
         GeneratorFixture fixture = new GeneratorFixture(true);
         int pooled = MatterGenerator.DISPATCHER.parallelism();
         int maximum = pooled + 2;
-        CountDownLatch admitted = new CountDownLatch(maximum);
+        Set<Thread> pendingCallers = ConcurrentHashMap.newKeySet();
+        CountDownLatch callers = new CountDownLatch(2);
+        Semaphore dispatched = new Semaphore(0);
         CountDownLatch excess = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger started = new AtomicInteger();
@@ -88,13 +91,21 @@ public class MatterGeneratorConcurrencyTest {
         RecordingComponent component = new RecordingComponent(ReservedFlag.OBJECT, 0, 64) {
             @Override
             public void generateLayer(MantleWriter writer, int x, int z, ChunkContext context) {
-                if (started.incrementAndGet() > maximum) {
-                    excess.countDown();
+                if (release.getCount() != 0) {
+                    if (started.incrementAndGet() > maximum) {
+                        excess.countDown();
+                    }
+                    if (pendingCallers.remove(Thread.currentThread())) {
+                        callers.countDown();
+                    } else if (MatterGenerator.DISPATCHER.ownsCurrentThread()) {
+                        if (startedOnDispatcher.incrementAndGet() > pooled) {
+                            excess.countDown();
+                        }
+                        dispatched.release();
+                    } else {
+                        excess.countDown();
+                    }
                 }
-                if (MatterGenerator.DISPATCHER.ownsCurrentThread()) {
-                    startedOnDispatcher.incrementAndGet();
-                }
-                admitted.countDown();
                 awaitManaged(release);
                 completed.incrementAndGet();
             }
@@ -104,24 +115,38 @@ public class MatterGeneratorConcurrencyTest {
                 () -> generator.generateMatter(0, 0, true, fixture.context));
         TestActor second = actor("matter-external-window-2",
                 () -> generator.generateMatter(32, 0, true, fixture.context));
+        pendingCallers.add(first.thread);
+        pendingCallers.add(second.thread);
+        int expected;
         try {
             first.start();
             second.start();
-            awaitAdmission(admitted, maximum, started, startedOnDispatcher);
-            assertFalse("admitted=" + (maximum - admitted.getCount())
-                    + ", started=" + started.get() + ", dispatcher=" + startedOnDispatcher.get(),
-                    excess.await(300L, TimeUnit.MILLISECONDS));
-            assertEquals(maximum, started.get());
-            assertEquals(pooled, startedOnDispatcher.get());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            boolean both = callers.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+            assertTrue("pending=" + pendingCallers + ", started=" + started.get()
+                    + ", dispatcher=" + startedOnDispatcher.get(), both);
+
+            // Both producers are inside the gate. Only claims already handed off can start on workers.
             int claimed = activeClaims(fixture, 0, 4) + activeClaims(fixture, 32, 4);
-            assertTrue("claimed " + claimed + ", admitted=" + (maximum - admitted.getCount())
-                    + ", started=" + started.get() + ", dispatcher=" + startedOnDispatcher.get(),
-                    claimed >= maximum && claimed <= maximum + pooled + 1);
+            expected = Math.min(maximum, claimed);
+            assertTrue("no dispatcher work, claimed=" + claimed + ", started=" + started.get()
+                    + ", dispatcher=" + startedOnDispatcher.get(), expected > 2);
+            boolean admitted = dispatched.tryAcquire(expected - 2, deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+            assertTrue("claimed=" + claimed + ", expected=" + expected + ", started=" + started.get()
+                    + ", dispatcher=" + startedOnDispatcher.get(), admitted);
+            boolean overflow = excess.await(300L, TimeUnit.MILLISECONDS);
+            assertFalse("started=" + started.get() + ", dispatcher=" + startedOnDispatcher.get(), overflow);
+            assertTrue("claimed=" + claimed + ", started=" + started.get(),
+                    claimed >= started.get() && claimed <= maximum + pooled + 1);
+            assertEquals(claimed, activeClaims(fixture, 0, 4) + activeClaims(fixture, 32, 4));
+            assertEquals(0, completed.get());
             verify(fixture.mantle.getChunk(-4, -4), never()).release();
         } finally {
             release.countDown();
             drain(first, second);
         }
+        assertEquals(expected, started.get());
+        assertEquals(expected - 2, startedOnDispatcher.get());
         assertEquals(162, completed.get());
         assertEquals(0, activeClaims(fixture, 0, 4) + activeClaims(fixture, 32, 4));
         verify(fixture.mantle.getChunk(-4, -4)).release();
@@ -1168,18 +1193,6 @@ public class MatterGeneratorConcurrencyTest {
 
         private Throwable failure() {
             return failure.get();
-        }
-    }
-
-    private static void awaitAdmission(CountDownLatch admitted, int expected, AtomicInteger started,
-                                       AtomicInteger startedOnDispatcher) {
-        try {
-            assertTrue("admitted=" + (expected - admitted.getCount()) + "/" + expected
-                    + ", started=" + started.get() + ", dispatcher=" + startedOnDispatcher.get(),
-                    admitted.await(5L, TimeUnit.SECONDS));
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError(exception);
         }
     }
 

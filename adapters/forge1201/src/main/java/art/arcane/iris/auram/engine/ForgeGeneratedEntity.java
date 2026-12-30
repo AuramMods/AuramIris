@@ -104,13 +104,24 @@ public final class ForgeGeneratedEntity {
     }
 
     private static boolean pristineEntity(BlockEntity entity) {
-        var blank = entity.getType().create(entity.getBlockPos(), entity.getBlockState());
-        if (blank == null) return false;
-        var current = entity.saveWithoutMetadata();
-        var data = current.getCompound("ForgeData");
-        data.remove(KEY);
-        if (data.isEmpty()) current.remove("ForgeData");
-        return current.equals(blank.saveWithoutMetadata());
+        // Promotion loads a minimal stamped tag. Constructor defaults can differ after load
+        // (vanilla spawner Delay, Veil tooltip data). Reproduce that transition off-world.
+        var pos = entity.getBlockPos();
+        var state = entity.getBlockState();
+        var pending = new CompoundTag();
+        pending.putInt("x", pos.getX());
+        pending.putInt("y", pos.getY());
+        pending.putInt("z", pos.getZ());
+        stamp(pending, pos, state);
+        if (!stamped(pending) || !typeId(entity).equals(pending.getString("id"))) return false;
+
+        var blank = entity.getType().create(pos, state);
+        if (blank == null || blank == entity || blank.getLevel() != null || blank.getType() != entity.getType()) {
+            return false;
+        }
+        blank.load(pending);
+        // Compare the entire save, including the original receipt and all foreign fields.
+        return entity.saveWithoutMetadata().equals(blank.saveWithoutMetadata());
     }
 
     static Callbacks callbacks(ForgeDeferredWrites.Budget budget) {
@@ -202,6 +213,7 @@ public final class ForgeGeneratedEntity {
         // Inspect NBT first because Container.isEmpty can unpack a native loot table.
         if (target.occupied() || partner != null && partner.occupied()
                 || TILE.equals(pass) && !target.pristine()) {
+            // Retire a protected record without writing. A receipt alone cannot prove configuration.
             target.finish(pass);
             if (partner != null) partner.finish(pass);
             return APPLIED;
@@ -285,13 +297,7 @@ public final class ForgeGeneratedEntity {
         }
 
         boolean pristine() {
-            var blank = entity.getType().create(entity.getBlockPos(), entity.getBlockState());
-            if (blank == null) return false;
-            var current = entity.saveWithoutMetadata();
-            var data = current.getCompound("ForgeData");
-            data.remove(KEY);
-            if (data.isEmpty()) current.remove("ForgeData");
-            return current.equals(blank.saveWithoutMetadata());
+            return pristineEntity(entity);
         }
 
         boolean occupied() {

@@ -59,6 +59,20 @@ final class HallVaultClaims {
                 && "irisworldgen:vault".equals(stamp.getString("block")) && stamp.getBoolean("tile");
     }
 
+    boolean applyGeneratedConfig(CompoundTag tag, Tier tier, Supplier<CompoundTag> readback) {
+        if (busy || config != null || !claimed.isEmpty() || tag.contains(CLAIMS)) return false;
+        CompoundTag candidate = tag.getCompound("config");
+        if (tier == null || !tier.accepts(candidate)) return false;
+        config = candidate.copy();
+        boolean retained = false;
+        try {
+            retained = config.equals(readback.get().get("config"));
+            return retained;
+        } finally {
+            if (!retained) config = null;
+        }
+    }
+
     void load(CompoundTag tag, Tier tier, BlockPos pos) {
         CompoundTag candidate = tag.getCompound("config");
         config = null;

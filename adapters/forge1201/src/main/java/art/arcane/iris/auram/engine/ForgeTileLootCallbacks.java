@@ -1,5 +1,7 @@
 package art.arcane.iris.auram.engine;
 
+import art.arcane.iris.auram.halls.HallSpawnerEntity;
+import art.arcane.iris.auram.halls.HallVaultEntity;
 import art.arcane.iris.generation.block.TileData;
 import art.arcane.iris.generation.runtime.Engine;
 import art.arcane.iris.pack.loading.IrisData;
@@ -140,16 +142,24 @@ public final class ForgeTileLootCallbacks {
             // Never deserialize a chest while a player can be viewing it.
             return DeferredChunkWriteProcessor.ApplyResult.APPLIED;
         }
-        // Neither authored tile data nor a retry may replace a mod's capabilities or the
-        // provenance attached to the generated entity by the Forge chunk writer.
-        payload.remove("ForgeData");
-        payload.remove("ForgeCaps");
-        payload.putString("id", expectedId);
-        payload.putInt("x", pos.getX());
-        payload.putInt("y", pos.getY());
-        payload.putInt("z", pos.getZ());
         try {
-            entity.load(payload);
+            if (hallBlock) {
+                // This is a configuration delta, not a disk image. A partial load would
+                // also run other mods' load hooks with their metadata missing.
+                boolean retained = entity instanceof HallSpawnerEntity spawner
+                        ? spawner.applyGeneratedConfig(payload)
+                        : entity instanceof HallVaultEntity vault && vault.applyGeneratedConfig(payload);
+                if (!retained) return DeferredChunkWriteProcessor.ApplyResult.DEFERRED;
+            } else {
+                // Never replace a mod's capabilities or the generated provenance.
+                payload.remove("ForgeData");
+                payload.remove("ForgeCaps");
+                payload.putString("id", expectedId);
+                payload.putInt("x", pos.getX());
+                payload.putInt("y", pos.getY());
+                payload.putInt("z", pos.getZ());
+                entity.load(payload);
+            }
             entity.setChanged();
             level.sendBlockUpdated(pos, live, live, Block.UPDATE_CLIENTS);
             return DeferredChunkWriteProcessor.ApplyResult.APPLIED;
