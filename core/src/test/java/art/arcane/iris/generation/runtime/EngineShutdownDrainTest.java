@@ -2,6 +2,7 @@ package art.arcane.iris.generation.runtime;
 
 import art.arcane.iris.generation.context.GenerationStoppedException;
 import art.arcane.iris.generation.context.IrisContext;
+import art.arcane.iris.generation.hydrology.engine.HydrologyRuntime;
 import art.arcane.iris.structure.nativegen.NativeStructureVolumeIndex;
 import art.arcane.iris.structure.placement.StructureReachability;
 import art.arcane.iris.structure.placement.StructurePlacementScope;
@@ -158,6 +159,8 @@ public class EngineShutdownDrainTest {
         IrisEngine engine = fixture.engine;
         setField(engine, "previewWork", new PreviewWork());
         setField(engine, "platformHooks", engine.getPlatformHooks());
+        when(engine.getComplex()).thenReturn(fixture.complex);
+        when(fixture.complex.getHydrologyRuntime()).thenReturn(mock(HydrologyRuntime.class));
         GenerationSessionManager sessions = new GenerationSessionManager(true);
         doCallRealMethod().when(engine).requestPreviewStop();
         doCallRealMethod().when(engine).generate(0, 0, null, null, false);
