@@ -2,7 +2,7 @@
   "type": "irisworldgen:relic",
   "kind": "old_burrow",
   "biomes": "#irisworldgen:has_structure/old_burrow",
-  "step": "surface_structures",
+  "step": "underground_ores",
   "spawn_overrides": {},
   "terrain_adaptation": "none"
 }

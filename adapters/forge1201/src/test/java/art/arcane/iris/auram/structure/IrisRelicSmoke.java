@@ -122,7 +122,7 @@ public final class IrisRelicSmoke {
         require(json.get("type").getAsString().equals(IrisRelic.TYPE.getId().toString()), "unregistered type");
         var relic = IrisRelic.CODEC.parse(ops, json).getOrThrow(false, System.err::println);
         require(relic.kind() == kind && relic.biomes() == tag && relic.spawnOverrides().isEmpty()
-                && relic.step() == GenerationStep.Decoration.SURFACE_STRUCTURES
+                && relic.step() == GenerationStep.Decoration.UNDERGROUND_ORES
                 && relic.terrainAdaptation() == TerrainAdjustment.NONE, "incorrect settings " + name);
         var encoded = IrisRelic.CODEC.encodeStart(ops, relic).getOrThrow(false, System.err::println);
         require(IrisRelic.CODEC.parse(ops, encoded).getOrThrow(false, System.err::println).kind() == kind,

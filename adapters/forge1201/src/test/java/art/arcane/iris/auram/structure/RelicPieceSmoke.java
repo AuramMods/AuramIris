@@ -239,10 +239,19 @@ public final class RelicPieceSmoke {
         check(chunk.has(6, 70, Blocks.STONE) && chunk.has(7, 70, Blocks.GRASS_BLOCK)
                 && chunk.has(8, 70, Blocks.GRASS_BLOCK), "valid, denied and clipped writes");
         place(chunk, pieces);
-        check(chunk.has(6, 72, Blocks.AIR) && chunk.has(8, 70, Blocks.STONE), "headroom and clip release");
+        // The first pass replaced the soil at x=6. Replay must leave headroom above stone alone.
+        check(chunk.has(6, 70, Blocks.STONE) && chunk.has(6, 72, Blocks.GRASS), "reshaped non-soil column");
+        check(chunk.has(8, 70, Blocks.STONE), "clip release");
         check(chunk.has(9, 70, Blocks.GRASS_BLOCK), "ungraded column excavated");
         check(chunk.has(10, 71, Blocks.AIR) && chunk.has(12, 71, Blocks.AIR), "unsupported lantern or barrel");
         check(chunk.has(13, 71, Blocks.STONE), "replaceable surface");
+
+        // With the same starting soil and no foreign box, shaping clears grass before the inset.
+        var control = new TestChunk(EAST, biomes);
+        control.soil(6, -1, 70);
+        control.write(at(6, 72), Blocks.GRASS.defaultBlockState());
+        place(control, pieces, clip, List.of(), at(7, 70));
+        check(control.has(6, 72, Blocks.AIR) && control.has(6, 70, Blocks.STONE), "unprotected headroom");
     }
 
     private static void malformed(List<RelicPiece> pieces) {
