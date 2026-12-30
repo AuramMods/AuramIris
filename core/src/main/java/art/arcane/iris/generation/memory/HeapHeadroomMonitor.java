@@ -28,6 +28,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class HeapHeadroomMonitor {
     private static final String ALLOCATION_STALL = "Allocation Stall";
+    private static final int G1_FALLBACK_YOUNG_SAMPLES = 8;
     // HotSpot's causes for a full collection that says nothing about how much heap is left.
     private static final Set<String> NOT_THE_HEAP = Set.of("System.gc()", "Diagnostic Command", "Heap Inspection Initiated GC",
             "Heap Dump Initiated GC", "JvmtiEnv ForceGarbageCollection", "Metadata GC Threshold", "Metadata GC Clear Soft References",
@@ -63,6 +64,7 @@ public final class HeapHeadroomMonitor {
     private final Set<String> oldPools;
     private final HeapSetpoint.VmOptions options;
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+    private final boolean g1ConcurrentBeanPresent;
     private volatile HeapSetpoint setpoint;
     private volatile long maxBytes;
     private volatile long liveBytes;
@@ -78,9 +80,15 @@ public final class HeapHeadroomMonitor {
 
     public HeapHeadroomMonitor(HeapSetpoint.VmOptions options, Set<String> heapPools, Set<String> oldPools,
                                long initialLiveBytes, long maxBytes, int overridePercent) {
+        this(options, heapPools, oldPools, initialLiveBytes, maxBytes, overridePercent, true);
+    }
+
+    HeapHeadroomMonitor(HeapSetpoint.VmOptions options, Set<String> heapPools, Set<String> oldPools,
+                        long initialLiveBytes, long maxBytes, int overridePercent, boolean g1ConcurrentBeanPresent) {
         this.options = Objects.requireNonNull(options, "VM options");
         this.heapPools = Set.copyOf(heapPools);
         this.oldPools = Set.copyOf(oldPools);
+        this.g1ConcurrentBeanPresent = g1ConcurrentBeanPresent;
         this.maxBytes = Math.max(0L, maxBytes);
         this.liveBytes = Math.max(0L, initialLiveBytes);
         this.previousAfterBytes = this.liveBytes;
@@ -174,7 +182,8 @@ public final class HeapHeadroomMonitor {
             long oldAfter = heapUsed(after, true);
             long youngBefore = beforeBytes - oldBefore;
             long youngAfter = afterBytes - oldAfter;
-            if (!full && youngBefore > youngAfter) {
+            boolean qualifyingYoung = !full && youngBefore > youngAfter;
+            if (qualifyingYoung) {
                 long promoted = Math.max(0L, oldAfter - oldBefore);
                 long survived = youngAfter + promoted;
                 long previous = survivedBytes;
@@ -183,10 +192,13 @@ public final class HeapHeadroomMonitor {
                 youngThisCycle++;
             }
             lowestThisCycle = Math.min(lowestThisCycle, afterBytes);
-            if (current.collector().reportsCycle(gcName)) {
+            if (current.collector().reportsCycle(gcName)
+                    && (current.collector() != HeapSetpoint.Collector.G1 || g1ConcurrentBeanPresent)) {
                 cycleReports++;
             }
-            boolean cycleEnded = full || cycleReports >= current.collector().reportsPerCycle();
+            boolean fallbackBoundary = current.collector() == HeapSetpoint.Collector.G1
+                    && !g1ConcurrentBeanPresent && youngThisCycle >= G1_FALLBACK_YOUNG_SAMPLES;
+            boolean cycleEnded = full || cycleReports >= current.collector().reportsPerCycle() || fallbackBoundary;
             if (cycleEnded) {
                 if (youngThisCycle > 0) {
                     long previous = promotedPerCycleBytes;
@@ -252,8 +264,11 @@ public final class HeapHeadroomMonitor {
                 }
                 current += Math.max(0L, pool.getUsage().getUsed());
             }
+            boolean g1ConcurrentBeanPresent = ManagementFactory.getGarbageCollectorMXBeans().stream()
+                    .map(GarbageCollectorMXBean::getName)
+                    .anyMatch("G1 Concurrent GC"::equals);
             HeapHeadroomMonitor monitor = new HeapHeadroomMonitor(HeapSetpoint.hotspot(), pools, oldPools,
-                    collected > 0L ? collected : current, heapMax(), configuredOverride());
+                    collected > 0L ? collected : current, heapMax(), configuredOverride(), g1ConcurrentBeanPresent);
             IrisSettings.addSettingsListener((IrisSettings settings) ->
                     monitor.override(settings.getPerformance().getHeapOccupancyTargetPercent()));
             NotificationListener listener = (Notification notification, Object handback) -> monitor.accept(notification);

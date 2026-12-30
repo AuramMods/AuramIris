@@ -184,6 +184,123 @@ public class HeapHeadroomMonitorTest {
     }
 
     @Test
+    public void g1WithoutConcurrentBeanUsesBoundedFallbackAfterEightQualifyingYoungCollections() {
+        HeapHeadroomMonitor monitor = g1Monitor(0L, false);
+
+        HeapHeadroomMonitor.Collection last = null;
+        for (int index = 0; index < 7; index++) {
+            last = young(monitor, 1_000L + index * 100L, 1_100L + index * 100L);
+            assertFalse("Fallback must wait for its bounded observation window", last.cycleEnded());
+        }
+        last = young(monitor, 1_700L, 1_800L);
+        assertTrue("The eighth qualifying sample closes the synthetic boundary", last.cycleEnded());
+        assertTrue(monitor.promotedPerCycleBytes() > 0L);
+        assertTrue(monitor.survivedBytes() > 0L);
+    }
+
+    @Test
+    public void nonPromotingYoungInputDoesNotAdvanceTheFallbackObservation() {
+        HeapHeadroomMonitor monitor = g1Monitor(0L, false);
+
+        HeapHeadroomMonitor.Collection mixed = monitor.record("G1 Young Generation", "G1 Evacuation Pause",
+                usage(0L, 0L, 1_000L, 0L), usage(0L, 0L, 1_100L, 0L), MAX, 0L);
+        assertFalse(mixed.cycleEnded());
+        assertEquals(0L, monitor.survivedBytes());
+
+        for (int index = 0; index < 7; index++) {
+            HeapHeadroomMonitor.Collection qualifying = young(monitor, 1_100L + index * 100L, 1_200L + index * 100L);
+            assertFalse(qualifying.cycleEnded());
+        }
+        HeapHeadroomMonitor.Collection boundary = young(monitor, 1_800L, 1_900L);
+        assertTrue(boundary.cycleEnded());
+    }
+
+    @Test
+    public void youngPromotionsRecoverAfterLongNoFullStream() {
+        HeapHeadroomMonitor monitor = g1Monitor(0L, false);
+
+        long old = 1_000L;
+        HeapHeadroomMonitor.Collection boundary = null;
+        for (int index = 0; index < 8; index++) {
+            boundary = young(monitor, old, old + 100L);
+            old += 100L;
+        }
+        assertTrue("The fallback boundary should be deterministic when no concurrent bean exists", boundary.cycleEnded());
+        assertEquals(800L * MIB, monitor.promotedPerCycleBytes());
+
+        for (int index = 0; index < 8; index++) {
+            boundary = young(monitor, old, old + 80L);
+            old += 80L;
+        }
+        assertTrue(boundary.cycleEnded());
+        assertEquals(720L * MIB, monitor.promotedPerCycleBytes());
+
+        for (int index = 0; index < 8; index++) {
+            boundary = young(monitor, old, old + 60L);
+            old += 60L;
+        }
+        assertTrue(boundary.cycleEnded());
+        assertEquals(600L * MIB, monitor.promotedPerCycleBytes());
+    }
+
+    @Test
+    public void aFullCollectionResetsSevenSampleProgressBeforeANewFallbackWindow() {
+        HeapHeadroomMonitor monitor = g1Monitor(0L, false);
+
+        for (int index = 0; index < 7; index++) {
+            assertFalse(young(monitor, 1_000L + index * 100L, 1_100L + index * 100L).cycleEnded());
+        }
+        HeapHeadroomMonitor.Collection full = fullCollection(monitor, "G1 Compaction Pause");
+        assertTrue(full.full());
+        assertTrue(full.cycleEnded());
+        assertEquals(700L * MIB, monitor.promotedPerCycleBytes());
+
+        for (int index = 0; index < 7; index++) {
+            assertFalse(young(monitor, 2_000L + index * 100L, 2_100L + index * 100L).cycleEnded());
+        }
+        assertTrue(young(monitor, 2_700L, 2_800L).cycleEnded());
+        assertEquals(700L * MIB, monitor.promotedPerCycleBytes());
+    }
+
+    @Test
+    public void explicitTargetRemainsExactDuringTheMissingBeanFallback() {
+        HeapHeadroomMonitor monitor = new HeapHeadroomMonitor(HeapSetpointTest.flags(Map.of(
+                "UseG1GC", "true", "G1ReservePercent", "20", "TargetSurvivorRatio", "50")),
+                POOLS, OLD, 0L, MAX, 60, false);
+
+        for (int index = 0; index < 8; index++) {
+            young(monitor, 1_000L + index * 100L, 1_100L + index * 100L);
+        }
+        assertEquals(MAX * 60L / 100L, monitor.setpointBytes());
+        monitor.override(70);
+        assertEquals(MAX * 70L / 100L, monitor.setpointBytes());
+    }
+
+    @Test
+    public void modernG1ConcurrentBeanKeepsItsTwoReportBoundary() {
+        HeapHeadroomMonitor monitor = g1Monitor(0L, true);
+
+        young(monitor, 1_000L, 1_100L);
+        assertFalse(concurrent(monitor, 1_200L).cycleEnded());
+        young(monitor, 1_100L, 1_150L);
+        assertTrue(concurrent(monitor, 1_300L).cycleEnded());
+        assertEquals(150L * MIB, monitor.promotedPerCycleBytes());
+    }
+
+    @Test
+    public void parallelCollectorDoesNotUseTheG1Fallback() {
+        HeapHeadroomMonitor monitor = new HeapHeadroomMonitor(HeapSetpointTest.flags(Map.of(
+                "UseParallelGC", "true")), POOLS, OLD, 0L, MAX, 0, false);
+
+        for (int index = 0; index < 8; index++) {
+            assertFalse(monitor.record("PS Scavenge", "Allocation Failure",
+                    usage(800L, 0L, 1_000L + index * 100L, 0L),
+                    usage(0L, 0L, 1_100L + index * 100L, 0L), MAX, 0L).cycleEnded());
+        }
+        assertEquals(0L, monitor.promotedPerCycleBytes());
+    }
+
+    @Test
     public void aFullCollectionAbortsTheMarkingCycleItInterrupts() {
         HeapHeadroomMonitor monitor = g1Monitor(0L);
 
@@ -259,10 +376,15 @@ public class HeapHeadroomMonitorTest {
     }
 
     static HeapHeadroomMonitor g1Monitor(long initialLive) {
+        return g1Monitor(initialLive, true);
+    }
+
+    static HeapHeadroomMonitor g1Monitor(long initialLive, boolean concurrentBeanPresent) {
         return new HeapHeadroomMonitor(HeapSetpointTest.flags(Map.of(
                 "UseG1GC", "true",
-                "G1ReservePercent", "55")), POOLS, OLD, initialLive, MAX, 0);
+                "G1ReservePercent", "55")), POOLS, OLD, initialLive, MAX, 0, concurrentBeanPresent);
     }
+
 
     private static Map<String, MemoryUsage> usage(long edenMib, long survivorMib, long oldMib, long metaspaceMib) {
         return Map.of(

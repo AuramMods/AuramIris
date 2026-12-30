@@ -200,6 +200,55 @@ public class MemoryBudgetTest {
     }
 
     @Test
+    public void underBudgetPositiveRoomGivesAnEmptyCacheARecoverableShare() {
+        AtomicLong headroom = new AtomicLong(600L);
+        MemoryBudget budget = new MemoryBudget(headroom::get);
+        FakeCache empty = new FakeCache("empty", 0L);
+        budget.register(empty);
+
+        budget.rebalance();
+
+        assertEquals(600L, budget.budgetBytes());
+        assertEquals(600L, empty.limit);
+        assertEquals(0L, empty.weight);
+    }
+
+    @Test
+    public void staleNegativeRoomCannotAgeWithoutWindowRotations() {
+        AtomicLong headroom = new AtomicLong(-400L);
+        MemoryBudget budget = new MemoryBudget(headroom::get);
+        FakeCache cache = new FakeCache("cache", 1_000L);
+        budget.register(cache);
+
+        budget.rebalance();
+        assertEquals(600L, budget.budgetBytes());
+        budget.startWindow();
+        headroom.set(200L);
+        budget.rebalance();
+
+        // The current implementation keeps the previous negative window only until a rotation.
+        assertEquals(800L, budget.budgetBytes());
+        assertTrue(cache.limit >= 800L);
+    }
+
+    @Test
+    public void overBudgetRecoveryNeedsARealBoundaryOrTwoWindowAging() {
+        AtomicLong headroom = new AtomicLong(-400L);
+        MemoryBudget budget = new MemoryBudget(headroom::get);
+        FakeCache cache = new FakeCache("cache", 1_000L);
+        budget.register(cache);
+
+        budget.rebalance();
+        budget.startWindow();
+        budget.startWindow();
+        headroom.set(0L);
+        budget.rebalance();
+
+        assertEquals(600L, budget.budgetBytes());
+        assertEquals(600L, cache.weight);
+    }
+
+    @Test
     public void pressureThatOutlastsAWholeCycleCuts() {
         AtomicLong headroom = new AtomicLong(0L);
         MemoryBudget budget = new MemoryBudget(headroom::get);
