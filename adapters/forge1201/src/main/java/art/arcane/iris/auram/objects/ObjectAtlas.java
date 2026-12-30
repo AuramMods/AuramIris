@@ -15,9 +15,14 @@ import net.minecraft.world.level.block.state.BlockState;
 /** Baked Iris Overworld 4024 surface objects. See tools/objects for sources and format. */
 public final class ObjectAtlas {
     private static final String PATH = "/auram/objects/habitats.ioa.gz";
-    private static final int ROCK = 6;
-    private static final int LEAF = 17;
-    private static final BlockState[] PALETTE = palette();
+    private enum Kind {
+        WOOD, ROCK, LEAF;
+
+        boolean tree() { return this != ROCK; }
+    }
+    private record Material(BlockState state, Kind kind, int turned) {}
+
+    private static final Material[] PALETTE = palette();
     private static final Shape[][][] SHAPES = load();
 
     private ObjectAtlas() {}
@@ -29,7 +34,19 @@ public final class ObjectAtlas {
         WISTERIA(72118, 12, true),
         LEANING_WISTERIA(38681, 10, true),
         CHALK_NEEDLES(64278, 8, false),
-        CHALK_OUTCROP(65697, 10, false);
+        CHALK_OUTCROP(65697, 10, false),
+        UMBRELLA_THORN(69223, 12, true),
+        SKYREACH_PINE(8401, 8, true),
+        DRIFT_MAST(4086, 6, true),
+        MANGO_TREE(7055, 12, true),
+        HOODOOS(61710, 8, false),
+        GOLDEN_LARCH(71001, 10, true),
+        YOUNG_UMBRELLA_THORN(88352, 8, true),
+        HIGHLAND_NEEDLES(76061, 8, false),
+        SNAPPED_DRIFT_MAST(2506, 1, true),
+        JUNGLE_STONES(3942, 12, false),
+        WINDOW_ARCH(75284, 8, false),
+        YOUNG_LARCH(71002, 10, true);
 
         private final long seed;
         private final int variants;
@@ -64,10 +81,10 @@ public final class ObjectAtlas {
             for (int i = 0; i < cells.length; i++) {
                 int x = dx(i), y = dy(i), z = dz(i), type = type(i);
                 if (Math.abs(x) > 15 || Math.abs(z) > 15 || type >= PALETTE.length
-                        || family.tree() != (type < ROCK || type >= LEAF)) {
+                        || family.tree() != PALETTE[type].kind().tree()) {
                     throw new IOException("Invalid " + family + " cell " + i);
                 }
-                if (type < LEAF) {
+                if (PALETTE[type].kind() != Kind.LEAF) {
                     if (i != solids || (y == 0 && i != feet)) {
                         throw new IOException("Unordered " + family + " cells");
                     }
@@ -102,16 +119,14 @@ public final class ObjectAtlas {
         public int dx(int i) { return cells[i] >> 24; }
         public int dy(int i) { return (cells[i] >>> 16) & 255; }
         public int dz(int i) { return (byte) (cells[i] >>> 8); }
-        public BlockState state(int i) { return PALETTE[type(i)]; }
+        public BlockState state(int i) { return PALETTE[type(i)].state(); }
 
         private int type(int i) { return cells[i] & 255; }
 
         private Shape turned() throws IOException {
             int[] next = new int[size()];
             for (int i = 0; i < size(); i++) {
-                int type = type(i);
-                if (type < ROCK) type += 2 - 2 * (type % 3); // X,Y,Z -> Z,Y,X within each species
-                next[i] = (-dz(i) << 24) | (dy(i) << 16) | ((dx(i) & 255) << 8) | type;
+                next[i] = (-dz(i) << 24) | (dy(i) << 16) | ((dx(i) & 255) << 8) | PALETTE[type(i)].turned();
             }
             return new Shape(family, next);
         }
@@ -143,24 +158,47 @@ public final class ObjectAtlas {
         }
     }
 
-    private static BlockState[] palette() {
-        BlockState[] states = new BlockState[LEAF + 4 * 6];
-        int index = 0;
-        for (Block wood : new Block[]{Blocks.OAK_WOOD, Blocks.DARK_OAK_WOOD}) {
-            for (Direction.Axis axis : Direction.Axis.values()) {
-                states[index++] = wood.defaultBlockState().setValue(RotatedPillarBlock.AXIS, axis);
+    // IOA1 is append-only. Each group starts at the exact ID assigned by tools/objects/bake.py.
+    private static Material[] palette() {
+        Material[] entries = new Material[82];
+        wood(entries, 0, Blocks.OAK_WOOD, Blocks.DARK_OAK_WOOD);
+        rocks(entries, 6, Blocks.STONE, Blocks.ANDESITE, Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE,
+                Blocks.COARSE_DIRT, Blocks.GRASS_BLOCK, Blocks.MOSS_BLOCK, Blocks.CALCITE, Blocks.DIORITE,
+                Blocks.TUFF, Blocks.WHITE_TERRACOTTA);
+        leaves(entries, 17, Blocks.OAK_LEAVES, Blocks.AZALEA_LEAVES, Blocks.JUNGLE_LEAVES, Blocks.CHERRY_LEAVES);
+        wood(entries, 41, Blocks.ACACIA_WOOD, Blocks.SPRUCE_WOOD, Blocks.STRIPPED_DARK_OAK_WOOD);
+        leaves(entries, 50, Blocks.ACACIA_LEAVES, Blocks.SPRUCE_LEAVES, Blocks.DARK_OAK_LEAVES, Blocks.MANGROVE_LEAVES);
+        rocks(entries, 74, Blocks.TERRACOTTA, Blocks.ORANGE_TERRACOTTA, Blocks.RED_TERRACOTTA,
+                Blocks.LIGHT_GRAY_TERRACOTTA, Blocks.BROWN_TERRACOTTA, Blocks.YELLOW_TERRACOTTA,
+                Blocks.DEEPSLATE, Blocks.COBBLED_DEEPSLATE);
+        return entries;
+    }
+
+    private static void wood(Material[] entries, int index, Block... blocks) {
+        for (Block block : blocks) {
+            BlockState state = block.defaultBlockState();
+            entries[index] = new Material(state.setValue(RotatedPillarBlock.AXIS, Direction.Axis.X), Kind.WOOD, index + 2);
+            entries[index + 1] = new Material(state.setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y), Kind.WOOD, index + 1);
+            entries[index + 2] = new Material(state.setValue(RotatedPillarBlock.AXIS, Direction.Axis.Z), Kind.WOOD, index);
+            index += 3;
+        }
+    }
+
+    private static void rocks(Material[] entries, int index, Block... blocks) {
+        for (Block block : blocks) {
+            entries[index] = new Material(block.defaultBlockState(), Kind.ROCK, index);
+            index++;
+        }
+    }
+
+    private static void leaves(Material[] entries, int index, Block... blocks) {
+        for (Block block : blocks) {
+            BlockState state = block.defaultBlockState().setValue(LeavesBlock.PERSISTENT, false)
+                    .setValue(LeavesBlock.WATERLOGGED, false);
+            for (int distance = 1; distance <= 6; distance++) {
+                entries[index] = new Material(state.setValue(LeavesBlock.DISTANCE, distance), Kind.LEAF, index);
+                index++;
             }
         }
-        for (Block rock : new Block[]{Blocks.STONE, Blocks.ANDESITE, Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE,
-                Blocks.COARSE_DIRT, Blocks.GRASS_BLOCK, Blocks.MOSS_BLOCK, Blocks.CALCITE, Blocks.DIORITE,
-                Blocks.TUFF, Blocks.WHITE_TERRACOTTA}) {
-            states[index++] = rock.defaultBlockState();
-        }
-        for (Block leaves : new Block[]{Blocks.OAK_LEAVES, Blocks.AZALEA_LEAVES, Blocks.JUNGLE_LEAVES, Blocks.CHERRY_LEAVES}) {
-            BlockState state = leaves.defaultBlockState().setValue(LeavesBlock.PERSISTENT, false)
-                    .setValue(LeavesBlock.WATERLOGGED, false);
-            for (int distance = 1; distance <= 6; distance++) states[index++] = state.setValue(LeavesBlock.DISTANCE, distance);
-        }
-        return states;
     }
 }

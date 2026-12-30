@@ -3,6 +3,10 @@
   "values": [
     "irisworldgen:temperate_plains",
     "irisworldgen:osaka_violet_forest",
-    "irisworldgen:calcite_peaks"
+    "irisworldgen:calcite_peaks",
+    "irisworldgen:umbrella_savanna",
+    "irisworldgen:skyreach_pines",
+    "irisworldgen:cambian_drift",
+    "irisworldgen:autumn_tundra"
   ]
 }

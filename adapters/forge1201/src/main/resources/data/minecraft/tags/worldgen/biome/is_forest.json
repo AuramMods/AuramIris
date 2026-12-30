@@ -1,6 +1,8 @@
 {
   "replace": false,
   "values": [
-    "irisworldgen:osaka_violet_forest"
+    "irisworldgen:osaka_violet_forest",
+    "irisworldgen:skyreach_pines",
+    "irisworldgen:cambian_drift"
   ]
 }

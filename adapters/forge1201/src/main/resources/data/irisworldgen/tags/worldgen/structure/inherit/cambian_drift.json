@@ -1,0 +1,13 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "butchery:vindicator_butchers_house",
+      "required": false
+    },
+    {
+      "id": "windmill:windmill",
+      "required": false
+    }
+  ]
+}

@@ -2,6 +2,7 @@ package art.arcane.iris.auram.engine;
 
 import art.arcane.iris.BuildConstants;
 import art.arcane.iris.configuration.IrisSettings;
+import art.arcane.iris.generation.block.TileData;
 import art.arcane.iris.generation.concurrent.MultiBurst;
 import art.arcane.iris.generation.runtime.Engine;
 import art.arcane.iris.generation.runtime.EngineEffects;
@@ -41,6 +42,8 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
     private final ForgeTasks tasks = new ForgeTasks();
     private final IrisResources resources = new IrisResources();
     private final Path root;
+    private TileData.TileFactory previousTiles;
+    private boolean tilesBound;
 
     private ForgePlatform(Path root, RegistryAccess access, Thread serverThread) {
         this.registries = new ForgeTerrainRegistries(access);
@@ -56,6 +59,10 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
         ForgePlatform platform = new ForgePlatform(root, access, serverThread);
         IrisPlatforms.bind(platform);
         try {
+            // Procedural fixtures need a native material key even while the pack is loading.
+            platform.previousTiles = TileData.bindPlatformFactory(
+                    (state, properties) -> new TileData(state.materialKey(), properties));
+            platform.tilesBound = true;
             // Settings live under this save, while Iris caches them across integrated server sessions.
             IrisSettings.invalidate();
             IrisServices.register(PreservationRegistry.class, platform.resources);
@@ -102,6 +109,11 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
             IrisServices.remove(EngineEffectsProvider.class);
             IrisServices.remove(EnginePlatformHooks.class);
             IrisServices.remove(PreservationRegistry.class);
+            if (tilesBound) {
+                TileData.restorePlatformFactory(previousTiles);
+                tilesBound = false;
+                previousTiles = null;
+            }
             IrisPlatforms.unbind();
         }
     }

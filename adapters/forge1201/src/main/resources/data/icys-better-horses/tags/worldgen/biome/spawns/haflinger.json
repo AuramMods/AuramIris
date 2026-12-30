@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "irisworldgen:calcite_peaks"
+    "irisworldgen:calcite_peaks",
+    "irisworldgen:skyreach_pines"
   ]
 }

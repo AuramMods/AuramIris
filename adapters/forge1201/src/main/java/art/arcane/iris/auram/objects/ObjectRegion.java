@@ -21,11 +21,23 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 final class ObjectRegion implements ObjectFit.Site {
     private final WorldGenRegion region;
     private final ResourceKey<Biome> biome;
+    private final BlockState sapling;
     private final Set<BlockPos> blockEntities = new HashSet<>();
 
     ObjectRegion(WorldGenRegion region, ResourceKey<Biome> biome) {
         this.region = region;
         this.biome = biome;
+        this.sapling = saplingFor(biome).defaultBlockState();
+    }
+
+    // Follow the atlas timber, including spruce larches with tinted jungle foliage.
+    static Block saplingFor(ResourceKey<Biome> biome) {
+        if (biome.equals(Habitat.UMBRELLA_SAVANNA.biome())) return Blocks.ACACIA_SAPLING;
+        if (biome.equals(Habitat.CAMBIAN_DRIFT.biome())) return Blocks.DARK_OAK_SAPLING;
+        if (biome.equals(Habitat.SKYREACH_PINES.biome()) || biome.equals(Habitat.AUTUMN_TUNDRA.biome())) {
+            return Blocks.SPRUCE_SAPLING;
+        }
+        return Blocks.OAK_SAPLING;
     }
 
     @Override
@@ -56,14 +68,16 @@ final class ObjectRegion implements ObjectFit.Site {
     @Override
     public boolean sturdy(BlockPos ground, BlockState state, boolean tree) {
         return state.isFaceSturdy(region, ground, Direction.UP)
-                && (!tree || Blocks.OAK_SAPLING.defaultBlockState().canSurvive(region, ground.above()));
+                && (!tree || sapling.canSurvive(region, ground.above()));
     }
 
     @Override
     public boolean clearOfStructures(BoundingBox box) {
         for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
             for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
-                for (var refs : region.getChunk(cx, cz).getAllReferences().entrySet()) {
+                ChunkAccess chunk = region.getChunk(cx, cz, ChunkStatus.CARVERS, false);
+                if (chunk == null) return false;
+                for (var refs : chunk.getAllReferences().entrySet()) {
                     for (long key : refs.getValue()) {
                         // A neighbor may refer to a start outside this region. Never request it.
                         ChunkAccess owner = region.getChunk(ChunkPos.getX(key), ChunkPos.getZ(key),

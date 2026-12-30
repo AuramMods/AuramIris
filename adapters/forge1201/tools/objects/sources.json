@@ -80,26 +80,456 @@
         ],
         "chance": 0.04
       }
+    ],
+    "savanna/savanna": [
+      {
+        "place": [
+          "procedural/trees/savanna/umbrella-thorn"
+        ],
+        "chance": 0.11,
+        "carvingSupport": "SURFACE_ONLY",
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      },
+      {
+        "place": [
+          "procedural/trees/savanna/young-umbrella-thorn"
+        ],
+        "chance": 0.15,
+        "carvingSupport": "SURFACE_ONLY",
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      }
+    ],
+    "estranged/skyreach-pines": [
+      {
+        "place": [
+          "procedural/trees/estranged/skyreach-pine"
+        ],
+        "chance": 0.6,
+        "density": 2,
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 360,
+            "interval": 90
+          }
+        }
+      },
+      {
+        "place": [
+          "procedural/rocks/highland/needles"
+        ],
+        "chance": 0.03,
+        "density": 1,
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      }
+    ],
+    "swamp/cambian-drift": [
+      {
+        "place": [
+          "procedural/trees/swamp/drift-mast"
+        ],
+        "chance": 0.65,
+        "density": 2,
+        "mirror": "RANDOM"
+      },
+      {
+        "place": [
+          "procedural/trees/swamp/snapped-drift-mast"
+        ],
+        "chance": 0.12,
+        "mirror": "RANDOM"
+      }
+    ],
+    "tropical/plains": [
+      {
+        "place": [
+          "procedural/trees/tropical/mango-tree"
+        ],
+        "chance": 0.6,
+        "mirror": "RANDOM"
+      },
+      {
+        "place": [
+          "procedural/rocks/jungle/jungle-stones"
+        ],
+        "chance": 0.1,
+        "density": 1,
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      }
+    ],
+    "mesa/mesa": [
+      {
+        "place": [
+          "procedural/rocks/mesa/hoodoos"
+        ],
+        "chance": 0.05,
+        "density": 1,
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      },
+      {
+        "place": [
+          "procedural/rocks/mesa/window-arch"
+        ],
+        "chance": 0.012,
+        "density": 1,
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        }
+      }
+    ],
+    "tundra/autumn": [
+      {
+        "place": [
+          "procedural/trees/tundra/golden-larch"
+        ],
+        "chance": 0.75,
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        },
+        "mirror": "RANDOM"
+      },
+      {
+        "place": [
+          "procedural/trees/tundra/young-larch"
+        ],
+        "chance": 0.5,
+        "rotation": {
+          "enabled": true,
+          "yAxis": {
+            "enabled": true,
+            "min": 0,
+            "max": 270,
+            "interval": 90
+          }
+        },
+        "mirror": "RANDOM"
+      }
     ]
   },
   "sha256": {
     "biomes/temperate/plains.json": "d9baec287e26526df9a16d6fd000af8390c8240dfa820ad77eb187da1d256732",
     "procedural/trees/temperate/field-oak.json": "c1a4b7b42395c452d70c0485dc79a1dff99d47e0d66366e99054bbcf8890708a",
     "procedural/rocks/meadow/boulder-nest.json": "dbe2f156ea3536226bf2abebf0f9b8b08595157f114905a90f2a52cc6d72f2c5",
-    "snippet/procedural-part/rocks/boulder-nest.json": "457847dd279cb3696f90ac0622b66053c5ab82c31d842d9d457b224e43d4f4a1",
     "snippet/procedural-theme/rocks/turf-stone.json": "c8c8003767dc301a14bc5048e89bd9789570282a4b3365f13beafc17633dadca",
+    "snippet/procedural-part/rocks/boulder-nest.json": "457847dd279cb3696f90ac0622b66053c5ab82c31d842d9d457b224e43d4f4a1",
     "procedural/rocks/woodland/bare-rock.json": "5822bc827aa0c475bc53ec40f06ec07006a48914b4960b7dc165e36a84ca3703",
-    "snippet/procedural-part/ground/bare-rock.json": "1eea59bbb66b98e8db1b90e4c89dcf6d411ea8cdb5e78e85c4e2ac6572d7ea1f",
     "snippet/procedural-theme/rocks/fieldstone.json": "662f264edbc30b3bcc6fb856b2e9cb60345af32c42956f1915145e79f47c03f6",
+    "snippet/procedural-part/ground/bare-rock.json": "1eea59bbb66b98e8db1b90e4c89dcf6d411ea8cdb5e78e85c4e2ac6572d7ea1f",
     "biomes/temperate/osaka-violet-forest.json": "491af1ab5e210d7c263266e7d8524fe4cdd4b6463a6c2dff014f67d505f17490",
     "procedural/trees/temperate/wisteria-tree.json": "8afcd8c96a5fd80e980723533829750f2b98e957329ab0b14e4dafdd80e3fdb0",
     "procedural/trees/temperate/leaning-wisteria-tree.json": "caaf23a2c2ed9d903cc9ecc6e029ff373bd98b3943af9ea004d94ad169bd4cb6",
     "biomes/mountain/calcite-base.json": "739a472cfba6e73c93575172fcfad961c03d4cf0c52be63fba7d1a333a63f36c",
     "procedural/rocks/chalk/needles.json": "038b08c335fe7797666b2058e76cae0cd624e763c4b5c346ccfedb485fbb91f5",
-    "snippet/procedural-part/rocks/needles.json": "9471475d116debca539277e10c362dfb7e0d3dd65153f298ec18d4b3f9bd1017",
     "snippet/procedural-theme/rocks/chalk.json": "4e891eafade6a56696b35d67ac54cfcceffecdcdd4a899857d6af29e415c9131",
+    "snippet/procedural-part/rocks/needles.json": "9471475d116debca539277e10c362dfb7e0d3dd65153f298ec18d4b3f9bd1017",
     "procedural/rocks/chalk/outcrop.json": "6f587d32a5d5cb4b556752233bd5bed8b9ba144771997c20a8cdc72908ef6f31",
     "snippet/procedural-part/rocks/outcrop.json": "088c73eb96fda8a204e75ef69c4e9d0091d41f16ed14b998bc7dd1495c69db17",
+    "biomes/savanna/savanna.json": "f5ce3ac940af69ecbfcdd1eea09b0edc76cf39ed5ca7650af48e0d4834f37f7d",
+    "procedural/trees/savanna/umbrella-thorn.json": "f756eb8b5690e816c3d517b3f7e3040856da901630a1cfc886ff1f4d6c4482f3",
+    "biomes/estranged/skyreach-pines.json": "00474826c0a79341b181462769075ceea6bb924004f9569a64f12aa25e8f73b7",
+    "procedural/trees/estranged/skyreach-pine.json": "2cf908c4b4cf2666f6ee90fc68e2824b44ba05c15ff9b0e648a977cf9804d700",
+    "snippet/procedural-part/trees/tree-roots.json": "0d34bd41b714f36cc495359282ba334a9dfcd42fcd46e6607d0fa35f31b770f9",
+    "snippet/procedural-part/trees/leaf-tip.json": "f483c86335435600e9fa4dd126e2260f4af618c704a96cf26d3da512a6df6093",
+    "snippet/procedural-part/trees/leaf-pad.json": "a2ca3961d4f9edc5d69744b5510311f1fd1c153a557295a73c548c3770677d12",
+    "snippet/procedural-part/trees/needle-tier.json": "84decc2dab7d7b7654193f454a2791e2b00fb8696d42dd5f6d7427cc26073830",
+    "biomes/swamp/cambian-drift.json": "f517ff1690103153e98377107c3cb962f471953c442967cadfe3579850e95a4d",
+    "procedural/trees/swamp/drift-mast.json": "a986ec679290a519acf45b93638b7d5d04e4d1cd2cbe11d1ca8bb08f7e54ba49",
+    "biomes/tropical/plains.json": "28789725ecf4d78a2b08eccb5a6c1734abc33738fcd4ebe58e5a42289efe6dfb",
+    "procedural/trees/tropical/mango-tree.json": "7d789cd5b97d626eab3f45ec1c59686d9428ffa3d55134275562795a3faa02a5",
+    "biomes/mesa/mesa.json": "abdeec8eb487bcd4bf05a7cc3d77fb7f08d75681cf8bf2ddf044e35b6268eb18",
+    "procedural/rocks/mesa/hoodoos.json": "a724f32a6e0db6e0fdfd5d5de706968ff3ff2961ad276ffcbcfd594010175dee",
+    "snippet/procedural-theme/rocks/mesa-clay.json": "560027b74b00f5adfce6588efe9605d1b7324353c766f827dd163c3d8ac3ad7c",
+    "snippet/procedural-part/rocks/hoodoos.json": "75ea7184cf25270c6937803b2ad56ca99c378de07c9233d39b4962ee7543e83a",
+    "biomes/tundra/autumn.json": "3d190a3ec246037e6ab4c374e47d1bd7a371ded7d79f0cd76a87c93b2321af9b",
+    "procedural/trees/tundra/golden-larch.json": "e5d49e4fbe3803040292081ad8945583430f61c2a09bdcfb2e98d0dbae163101",
+    "snippet/procedural-theme/autumn/ember.json": "89e39b8ab99adde6972dca13f07cc6bef0793ba35d63ac12e25eb2b02ad65b1b",
+    "snippet/procedural-theme/autumn/amber.json": "b48c1fdc97107d4c1927e6a9ac4123fc0bbedbc43461d65428e009342fbe9881",
+    "snippet/procedural-theme/autumn/gold.json": "bc1f2b9128a61e1a3b732a5303f634a4836c59546b273fd15c8f8339e7c0c25e",
+    "snippet/procedural-theme/autumn/sun.json": "2b59358c3cfc9577bc1acc5711f3ef49924f216b426a9b577a8054dc4016aec7",
+    "procedural/trees/savanna/young-umbrella-thorn.json": "a297f3c4730a0168dc12e3773bb637566eb125505b5f5d1853cc61c8f0b69351",
+    "procedural/rocks/highland/needles.json": "b0a246faf97145fc7a43a1cdfa2208e54c18552723e4f22292022c23bcd5367d",
+    "snippet/procedural-theme/rocks/slate.json": "05126215c43112edd0ebd53c5aeba8d765314ee2c4276a1551062421d2398761",
+    "procedural/trees/swamp/snapped-drift-mast.json": "20803280bb00e254a70f8a4a162d9fda7641c116bee19d2a4ec117f47332fc08",
+    "procedural/rocks/jungle/jungle-stones.json": "7fbc51f4992585d25acec1b5cc2e15988a8f5b0a92ef94eb09165072efa548ec",
+    "snippet/procedural-theme/rocks/jungle-stone.json": "a426341ba2637d22ab010d3b3b5d3a33c49ac0f535a4c8fe7dce3eb4cd754658",
+    "snippet/procedural-part/rocks/fieldstones.json": "bb5d9b72f3fc5ec95b9a58e43f09d0d02ce192cf44b5c7b6a59548b8c938e4dc",
+    "procedural/rocks/mesa/window-arch.json": "2cdf072cf57e178857972510b378f861ccf5f1362a74e964a1e116e55180d4f6",
+    "snippet/procedural-part/rocks/window-arch.json": "adbb60902e0f7d003735ad5f4195668e8ff0344ad3c2d4cae0fd384b52e6483b",
+    "procedural/trees/tundra/young-larch.json": "b1982ab6e9fd14f991e9230adf5b5a89f9a06d32a3b4d7ee848cb004c584ef61",
     "IrisDimensions-license.md": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e"
+  },
+  "fallbacks": {
+    "red_sand": "orange_terracotta",
+    "orange_poplar_leaves": "jungle_leaves",
+    "yellow_poplar_leaves": "jungle_leaves"
+  },
+  "families": {
+    "FIELD_OAK": {
+      "biome": "temperate/plains",
+      "recipe": "procedural/trees/temperate/field-oak",
+      "seed": 59701,
+      "drawn": 8,
+      "retained": 8,
+      "source_mask": "0xff",
+      "rejected": {}
+    },
+    "BOULDER_NEST": {
+      "biome": "temperate/plains",
+      "recipe": "procedural/rocks/meadow/boulder-nest",
+      "seed": 88631,
+      "drawn": 10,
+      "retained": 10,
+      "source_mask": "0x3ff",
+      "rejected": {}
+    },
+    "BARE_ROCK": {
+      "biome": "temperate/plains",
+      "recipe": "procedural/rocks/woodland/bare-rock",
+      "seed": 82984,
+      "drawn": 8,
+      "retained": 8,
+      "source_mask": "0xff",
+      "rejected": {}
+    },
+    "WISTERIA": {
+      "biome": "temperate/osaka-violet-forest",
+      "recipe": "procedural/trees/temperate/wisteria-tree",
+      "seed": 72118,
+      "drawn": 12,
+      "retained": 12,
+      "source_mask": "0xfff",
+      "rejected": {}
+    },
+    "LEANING_WISTERIA": {
+      "biome": "temperate/osaka-violet-forest",
+      "recipe": "procedural/trees/temperate/leaning-wisteria-tree",
+      "seed": 38681,
+      "drawn": 10,
+      "retained": 10,
+      "source_mask": "0x3ff",
+      "rejected": {}
+    },
+    "CHALK_NEEDLES": {
+      "biome": "mountain/calcite-base",
+      "recipe": "procedural/rocks/chalk/needles",
+      "seed": 64278,
+      "drawn": 8,
+      "retained": 8,
+      "source_mask": "0xff",
+      "rejected": {}
+    },
+    "CHALK_OUTCROP": {
+      "biome": "mountain/calcite-base",
+      "recipe": "procedural/rocks/chalk/outcrop",
+      "seed": 65697,
+      "drawn": 10,
+      "retained": 10,
+      "source_mask": "0x3ff",
+      "rejected": {}
+    },
+    "UMBRELLA_THORN": {
+      "biome": "savanna/savanna",
+      "recipe": "procedural/trees/savanna/umbrella-thorn",
+      "seed": 69223,
+      "drawn": 12,
+      "retained": 12,
+      "source_mask": "0xfff",
+      "rejected": {}
+    },
+    "SKYREACH_PINE": {
+      "biome": "estranged/skyreach-pines",
+      "recipe": "procedural/trees/estranged/skyreach-pine",
+      "seed": 8401,
+      "drawn": 8,
+      "retained": 8,
+      "source_mask": "0xff",
+      "rejected": {}
+    },
+    "DRIFT_MAST": {
+      "biome": "swamp/cambian-drift",
+      "recipe": "procedural/trees/swamp/drift-mast",
+      "seed": 4086,
+      "drawn": 10,
+      "retained": 6,
+      "source_mask": "0x279",
+      "rejected": {
+        "1": [
+          "no central trunk"
+        ],
+        "2": [
+          "no central trunk"
+        ],
+        "7": [
+          "no central trunk"
+        ],
+        "8": [
+          "no central trunk"
+        ]
+      }
+    },
+    "MANGO_TREE": {
+      "biome": "tropical/plains",
+      "recipe": "procedural/trees/tropical/mango-tree",
+      "seed": 7055,
+      "drawn": 12,
+      "retained": 12,
+      "source_mask": "0xfff",
+      "rejected": {}
+    },
+    "HOODOOS": {
+      "biome": "mesa/mesa",
+      "recipe": "procedural/rocks/mesa/hoodoos",
+      "seed": 61710,
+      "drawn": 8,
+      "retained": 8,
+      "source_mask": "0xff",
+      "rejected": {}
+    },
+    "GOLDEN_LARCH": {
+      "biome": "tundra/autumn",
+      "recipe": "procedural/trees/tundra/golden-larch",
+      "seed": 71001,
+      "drawn": 10,
+      "retained": 10,
+      "source_mask": "0x3ff",
+      "rejected": {}
+    },
+    "YOUNG_UMBRELLA_THORN": {
+      "biome": "savanna/savanna",
+      "recipe": "procedural/trees/savanna/young-umbrella-thorn",
+      "seed": 88352,
+      "drawn": 8,
+      "retained": 8,
+      "source_mask": "0xff",
+      "rejected": {}
+    },
+    "HIGHLAND_NEEDLES": {
+      "biome": "estranged/skyreach-pines",
+      "recipe": "procedural/rocks/highland/needles",
+      "seed": 76061,
+      "drawn": 8,
+      "retained": 8,
+      "source_mask": "0xff",
+      "rejected": {}
+    },
+    "SNAPPED_DRIFT_MAST": {
+      "biome": "swamp/cambian-drift",
+      "recipe": "procedural/trees/swamp/snapped-drift-mast",
+      "seed": 2506,
+      "drawn": 8,
+      "retained": 1,
+      "source_mask": "0x80",
+      "rejected": {
+        "0": [
+          "floating component",
+          "disconnected wood"
+        ],
+        "1": [
+          "disconnected wood",
+          "radius 16"
+        ],
+        "2": [
+          "floating component",
+          "disconnected wood",
+          "radius 19"
+        ],
+        "3": [
+          "floating component",
+          "disconnected wood"
+        ],
+        "4": [
+          "floating component",
+          "disconnected wood"
+        ],
+        "5": [
+          "radius 17"
+        ],
+        "6": [
+          "floating component",
+          "disconnected wood"
+        ]
+      }
+    },
+    "JUNGLE_STONES": {
+      "biome": "tropical/plains",
+      "recipe": "procedural/rocks/jungle/jungle-stones",
+      "seed": 3942,
+      "drawn": 12,
+      "retained": 12,
+      "source_mask": "0xfff",
+      "rejected": {}
+    },
+    "WINDOW_ARCH": {
+      "biome": "mesa/mesa",
+      "recipe": "procedural/rocks/mesa/window-arch",
+      "seed": 75284,
+      "drawn": 8,
+      "retained": 8,
+      "source_mask": "0xff",
+      "rejected": {}
+    },
+    "YOUNG_LARCH": {
+      "biome": "tundra/autumn",
+      "recipe": "procedural/trees/tundra/young-larch",
+      "seed": 71002,
+      "drawn": 10,
+      "retained": 10,
+      "source_mask": "0x3ff",
+      "rejected": {}
+    }
   }
 }

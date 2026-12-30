@@ -1,0 +1,462 @@
+{
+  "variants": 8,
+  "seed": 7104,
+  "materials": [
+    {
+      "role": "rock",
+      "palette": {
+        "style": {
+          "style": "STATIC"
+        },
+        "palette": [
+          {
+            "block": "minecraft:stone",
+            "weight": 5
+          },
+          {
+            "block": "minecraft:andesite",
+            "weight": 3
+          },
+          {
+            "block": "minecraft:tuff",
+            "weight": 1
+          }
+        ]
+      },
+      "rules": [
+        {
+          "block": "minecraft:mossy_cobblestone",
+          "chance": [
+            [
+              0,
+              0.5
+            ],
+            [
+              0.5,
+              0.1
+            ],
+            [
+              1,
+              0
+            ]
+          ],
+          "pattern": "PATCHES",
+          "scale": 2,
+          "face": "ANY"
+        }
+      ]
+    },
+    {
+      "role": "trim",
+      "block": "minecraft:polished_andesite"
+    },
+    {
+      "role": "slab",
+      "palette": {
+        "style": {
+          "style": "STATIC"
+        },
+        "palette": [
+          {
+            "block": "minecraft:stone_brick_slab"
+          },
+          {
+            "block": "minecraft:andesite_slab"
+          }
+        ]
+      }
+    },
+    {
+      "role": "fire",
+      "block": "minecraft:campfire[lit=true]"
+    }
+  ],
+  "wear": {
+    "decay": 0,
+    "rubble": 0.2,
+    "overgrowth": [
+      {
+        "at": "SIDE",
+        "chance": 0.45,
+        "block": "minecraft:vine",
+        "on": [
+          "rock",
+          "trim",
+          "slab"
+        ],
+        "takes": "climber",
+        "pattern": "PATCHES",
+        "scale": 3
+      },
+      {
+        "at": "ABOVE",
+        "chance": 0.5,
+        "block": "minecraft:moss_carpet",
+        "on": [
+          "rock",
+          "trim",
+          "slab"
+        ],
+        "takes": "moss",
+        "pattern": "PATCHES",
+        "scale": 3
+      }
+    ]
+  },
+  "parts": [
+    {
+      "choose": [
+        {
+          "weight": 3,
+          "part": {
+            "children": [
+              {
+                "role": "rock",
+                "blob": {
+                  "radius": 2.4,
+                  "height": 0.6,
+                  "depth": 1,
+                  "section": "SQUARE",
+                  "profile": [
+                    [
+                      0,
+                      1
+                    ],
+                    [
+                      1,
+                      1
+                    ]
+                  ],
+                  "jitter": 0.08
+                }
+              },
+              {
+                "role": "trim",
+                "box": {
+                  "width": 3,
+                  "height": 1,
+                  "depth": 2
+                },
+                "offset": {
+                  "y": 1
+                }
+              },
+              {
+                "role": "slab",
+                "stem": {
+                  "length": 1,
+                  "radius": 0.5,
+                  "section": "SQUARE"
+                },
+                "offset": {
+                  "y": 2
+                }
+              },
+              {
+                "blocks": [
+                  {
+                    "right": -1,
+                    "up": 2,
+                    "fixture": {
+                      "block": "minecraft:candle[candles=3,lit=true]"
+                    }
+                  },
+                  {
+                    "right": 1,
+                    "up": 2,
+                    "fixture": {
+                      "block": "minecraft:skeleton_skull[rotation=1]"
+                    }
+                  },
+                  {
+                    "right": 2,
+                    "up": 1,
+                    "out": 1,
+                    "fixture": {
+                      "block": "minecraft:decorated_pot"
+                    }
+                  },
+                  {
+                    "right": -2,
+                    "up": 1,
+                    "out": 1,
+                    "fixture": {
+                      "block": "minecraft:candle[candles=2,lit=false]"
+                    }
+                  },
+                  {
+                    "right": 2,
+                    "up": 1,
+                    "out": -1,
+                    "fixture": {
+                      "block": "minecraft:decorated_pot"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "weight": 2,
+          "part": {
+            "children": [
+              {
+                "role": "rock",
+                "blob": {
+                  "radius": 2.9,
+                  "height": 0.6,
+                  "depth": 1,
+                  "section": "SQUARE",
+                  "profile": [
+                    [
+                      0,
+                      1
+                    ],
+                    [
+                      1,
+                      1
+                    ]
+                  ],
+                  "jitter": 0.08
+                }
+              },
+              {
+                "role": "rock",
+                "box": {
+                  "width": 1,
+                  "height": 2,
+                  "depth": 1
+                },
+                "offset": {
+                  "x": -1,
+                  "y": 1
+                }
+              },
+              {
+                "role": "rock",
+                "box": {
+                  "width": 1,
+                  "height": 2,
+                  "depth": 1
+                },
+                "offset": {
+                  "x": 1,
+                  "y": 1
+                }
+              },
+              {
+                "role": "trim",
+                "box": {
+                  "width": 3,
+                  "height": 1,
+                  "depth": 2
+                },
+                "offset": {
+                  "y": 3
+                }
+              },
+              {
+                "blocks": [
+                  {
+                    "up": 1,
+                    "fixture": {
+                      "block": "minecraft:chest[facing=south]",
+                      "loot": [
+                        "sites/temple"
+                      ]
+                    }
+                  },
+                  {
+                    "up": 1,
+                    "out": 1,
+                    "fixture": {
+                      "block": "minecraft:candle[candles=4,lit=true]"
+                    }
+                  },
+                  {
+                    "right": -1,
+                    "up": 4,
+                    "fixture": {
+                      "block": "minecraft:candle[candles=3,lit=true]"
+                    }
+                  },
+                  {
+                    "right": 1,
+                    "up": 4,
+                    "fixture": {
+                      "block": "minecraft:skeleton_skull[rotation=15]"
+                    }
+                  },
+                  {
+                    "right": 2,
+                    "up": 1,
+                    "out": 1,
+                    "fixture": {
+                      "block": "minecraft:decorated_pot"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "weight": 2,
+          "part": {
+            "children": [
+              {
+                "role": "rock",
+                "blob": {
+                  "radius": 2.4,
+                  "height": 0.6,
+                  "depth": 1,
+                  "section": "SQUARE",
+                  "profile": [
+                    [
+                      0,
+                      1
+                    ],
+                    [
+                      1,
+                      1
+                    ]
+                  ],
+                  "jitter": 0.15
+                }
+              },
+              {
+                "role": "fire",
+                "stem": {
+                  "length": 1,
+                  "radius": 0.5,
+                  "section": "SQUARE"
+                },
+                "offset": {
+                  "y": 1
+                }
+              },
+              {
+                "role": "slab",
+                "stem": {
+                  "length": 1,
+                  "radius": 0.5,
+                  "section": "SQUARE"
+                },
+                "offset": {
+                  "x": 1,
+                  "y": 1,
+                  "z": 0
+                }
+              },
+              {
+                "role": "slab",
+                "stem": {
+                  "length": 1,
+                  "radius": 0.5,
+                  "section": "SQUARE"
+                },
+                "offset": {
+                  "x": -1,
+                  "y": 1,
+                  "z": 0
+                }
+              },
+              {
+                "role": "slab",
+                "stem": {
+                  "length": 1,
+                  "radius": 0.5,
+                  "section": "SQUARE"
+                },
+                "offset": {
+                  "x": 0,
+                  "y": 1,
+                  "z": 1
+                }
+              },
+              {
+                "role": "slab",
+                "stem": {
+                  "length": 1,
+                  "radius": 0.5,
+                  "section": "SQUARE"
+                },
+                "offset": {
+                  "x": 0,
+                  "y": 1,
+                  "z": -1
+                }
+              },
+              {
+                "blocks": [
+                  {
+                    "right": -1,
+                    "up": 1,
+                    "out": 1,
+                    "fixture": {
+                      "block": "minecraft:decorated_pot"
+                    }
+                  },
+                  {
+                    "right": 1,
+                    "up": 1,
+                    "out": 1,
+                    "fixture": {
+                      "block": "minecraft:skeleton_skull[rotation=2]"
+                    }
+                  },
+                  {
+                    "right": 1,
+                    "up": 1,
+                    "out": -1,
+                    "fixture": {
+                      "block": "minecraft:candle[candles=3,lit=true]"
+                    }
+                  },
+                  {
+                    "right": -1,
+                    "up": 1,
+                    "out": -1,
+                    "fixture": {
+                      "block": "minecraft:barrel[facing=up]",
+                      "loot": [
+                        "sites/temple"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "decorations": [
+    {
+      "at": "TOP",
+      "on": [
+        "trim"
+      ],
+      "palette": {
+        "style": {
+          "style": "STATIC"
+        },
+        "palette": [
+          {
+            "block": "minecraft:candle[candles=3,lit=true]"
+          },
+          {
+            "block": "minecraft:candle[candles=1,lit=true]"
+          },
+          {
+            "block": "minecraft:white_candle[candles=2,lit=true]"
+          }
+        ]
+      },
+      "chance": 0.4,
+      "max": 3
+    }
+  ]
+}

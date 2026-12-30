@@ -1,6 +1,6 @@
-# AuramIris 5.2.2 for Forge 47.4.10
+# AuramIris 5.2.3 candidate for Forge 47.4.10
 
-**Normal remains the default.** Auram Iris is an opt-in Overworld for new Auram saves on Minecraft 1.20.1 and Java 17. Install `AuramIris-5.2.2.jar` and `AuramTerrain-1.0.5.jar` together on the client and server. Replace older copies in `mods/` and keep the rest of the pack, including AuramCore and AuramAtlas. This adapter has no Studio editor.
+**Normal remains the default.** Choose **Auram Iris** when creating a new Auram world to try nine surface habitats, three structures and two cave profiles. The candidate targets Minecraft 1.20.1 and Java 17. Install `AuramIris-5.2.3.jar` and `AuramTerrain-1.0.5.jar` together on the client and server. Replace older copies in `mods/` and keep the rest of the pack, including AuramCore and AuramAtlas. This adapter has no Studio editor.
 
 ## Start a fresh world
 
@@ -9,22 +9,39 @@
 
 Superflat remains a separate choice. The Nether, End and Witchery's Dream keep their own generators.
 
-The save records `irisworldgen:iris`, dimension `auram` and `habitat_version` 1. On first load Iris installs pack version 3 in `<save>/iris/packs/auram/` with the live Overworld bounds and logical height. **Keep that directory with the save.** Iris reuses it and rejects mismatched bounds, logical height or water level. Mods and data packs supply the underlying biome source and noise settings on each load, so changes can affect new chunks.
+The fresh preset saves generator `irisworldgen:iris`, dimension `auram` and `habitat_version` 2. On first load Iris installs pack version 4 in `<save>/iris/packs/auram/` with the live Overworld bounds and logical height. **Keep that directory with the save.** Iris reuses it and rejects mismatched bounds, logical height or water level. Mods and data packs supply the underlying biome source and noise settings on each load, so changes can affect new chunks.
 
-Updating jars or changing `level-type` does not migrate a world. Older Iris saves lack the habitat marker and retain their installed data, including version 2 from 5.2.0 and 5.2.1. Start fresh for the three habitats, camp and sealed tunnels.
+Updating jars or changing `level-type` does not migrate a world. The saved generator marker selects the habitat roster. The installed pack supplies the terrain, caves and site layouts.
 
-## Find the new habitats and camp
+| Saved habitat marker | Usual installed pack | Available Iris content |
+| --- | --- | --- |
+| Absent or 0 | Earlier packs, including v2 | No Iris habitat selection. Pack v2 has coastal channels and no Iris caves or sites. |
+| 1 | v3 from 5.2.2 | Temperate Plains, Osaka Violet Forest, Calcite Peaks, Plains Camp and sealed tunnels |
+| 2 | v4 from this candidate | All nine habitats, Plains Camp, Old Burrow, Plains Stone Circle, sealed tunnels and High Passes |
 
-In the Auram Iris Overworld, use Minecraft's locate commands with cheats enabled or the appropriate operator permission.
+## Find habitats and structures
 
-| Command | What to look for |
-| --- | --- |
-| `/locate biome irisworldgen:temperate_plains` | Open ground, broad field oaks, boulder nests and exposed rock |
-| `/locate biome irisworldgen:osaka_violet_forest` | Upright and leaning wisterias with hanging foliage and cherry accents |
-| `/locate biome irisworldgen:calcite_peaks` | Chalk needles and lower outcrops on suitable mountain shelves |
-| `/locate structure irisworldgen:plains_camp` | Tents, paths, a campfire and loot containers in Temperate Plains or ordinary plains |
+Use Minecraft's `/locate` commands in the Auram Iris Overworld with cheats enabled or the appropriate operator permission. Each habitat can replace part of the vanilla biome in the second column. A biome result gives you a place to explore. Trees and rocks also need ground support, clearance and room between other features.
 
-Searches have a limited range. A biome result identifies terrain to explore. Nearby trees and rocks depend on clearance, ground support, slopes and competing features. Camps use Minecraft structure starts with random spread and can reject wet, steep or unsuitable sites. The command targets a start, so inspect the surrounding area for its pieces.
+| Biome command | Vanilla host | What to look for |
+| --- | --- | --- |
+| `/locate biome irisworldgen:temperate_plains` | Plains | **Temperate Plains** with field oaks, boulder nests and bare rock |
+| `/locate biome irisworldgen:osaka_violet_forest` | Forest | **Osaka Violet Forest** with upright and leaning wisterias and hanging foliage |
+| `/locate biome irisworldgen:calcite_peaks` | Stony Peaks | **Calcite Peaks** with chalk needles and outcrops on mountain shelves |
+| `/locate biome irisworldgen:umbrella_savanna` | Savanna | **Umbrella Savanna** with broad umbrella thorns and smaller young trees |
+| `/locate biome irisworldgen:skyreach_pines` | Grove | **Skyreach Pines** with tall pines and highland rock needles |
+| `/locate biome irisworldgen:cambian_drift` | Dark Forest | **Cambian Drift** with towering drift masts and occasional snapped trunks |
+| `/locate biome irisworldgen:tropical_plains` | Jungle | **Tropical Plains** with mango trees and jungle stones |
+| `/locate biome irisworldgen:mesa_hoodoos` | Badlands | **Mesa Hoodoos** with banded terracotta spires and window arches |
+| `/locate biome irisworldgen:autumn_tundra` | Taiga | **Autumn Tundra** with golden larches and shorter young larches |
+
+| Structure command | Eligible terrain | What to look for |
+| --- | --- | --- |
+| `/locate structure irisworldgen:plains_camp` | Temperate Plains or Plains | **Plains Camp** with tents, paths, a campfire and loot containers |
+| `/locate structure irisworldgen:old_burrow` | Temperate Plains or Plains | **Old Burrow** with a weathered entrance. Look for chests, including below ground. |
+| `/locate structure irisworldgen:plains_stone_circle` | Osaka Violet Forest or Forest | **Plains Stone Circle** with standing stones, an altar and offerings. Bring a brush for any suspicious gravel. |
+
+Searches have a limited range. All three sites use Minecraft structure starts. A search targets a start, so check the surrounding area for its pieces. Wet ground, steep slopes or a biome boundary can rule out a site. The two new sites require both marker 2 and pack v4. Despite its name, **Plains Stone Circle uses forest terrain**. Camp and circle share a placement grid. Burrows skip candidates within nine chunks of that grid even where no camp or circle ultimately appears.
 
 ## Check whether Iris is running
 
@@ -39,13 +56,17 @@ Use `/iris` or `/iris help` for help. Players can use these read-only commands w
 
 **Coastal channels.** The adapter searches nearby terrain for a route from inland ground at Y 68–84 to a sea floor at Y 52 or below. Where it finds a suitable route, it lowers the ground to form a pool, a widening channel and sloping banks. Water stays level at Y 62. Some coasts have no channels, and the local search does not model mountain streams, waterfalls or a global drainage network. Only newly cut, wet channel beds count as channels. Pools and unchanged sea floors do not.
 
-**Biomes.** AuramTerrain adjusts climate inputs using Iris ground height, water depth and wet channels while retaining native temperature and humidity. The live source, including TerraBlender and Blueprint contributions, chooses first. Only parts of dry vanilla plains, forest and stony peaks qualify for Temperate Plains, Osaka Violet Forest and Calcite Peaks respectively. Iris checks the host at ground level, terrain profile, height and regional variation. It leaves modded winners and biomes deeper than two four-block cells below the ground cell alone. A channel does not guarantee a river biome.
+**Biomes.** AuramTerrain adjusts climate inputs using Iris ground height, water depth and wet channels while retaining native temperature and humidity. The live source, including TerraBlender and Blueprint contributions, chooses first. Iris checks for the same eligible vanilla host at the sample and ground level, then checks height, region, terrain profile and local variation. It leaves modded biome selections, wet channels and samples more than two four-block cells below the ground cell alone. A channel does not guarantee a river biome.
 
-**Compatibility.** The three biome definitions start from vanilla 1.20.1 spawn, carver and feature lists with Iris climate and colors. The Iris object feature takes the tree slot on plains and in forest and adds rock formations on peaks. Modifiers and biome tags still apply. Rules tied to exact vanilla IDs can miss these new biomes, including some structure, spawn and ore rules. The pack also includes [Terralith 2.5.4](https://modrinth.com/datapack/terralith) by Stardust Labs. The Iris definitions have no required Terralith features and leave its structure tags alone.
+**Surface objects.** Each habitat has one Forge feature named after its biome path with the suffix `_objects`. Iris replaces the host's tree or vegetation entry in seven habitats and adds rock formations in Calcite Peaks and Mesa Hoodoos. The [object atlas](tools/objects/README.md) contains 169 shapes in 19 families. A wide shape can cross chunk edges. The generator checks the footprint and rejects shapes that lack support, hit obstacles or overlap structure pieces. Fixed leaf colors, seasons and biome blending can change how the foliage looks.
 
-**Caves and materials.** Iris adds one dry sealed-tunnel profile 12–48 blocks above the world floor (Y −52 to −16 at minimum Y −64). It adds no lava. The raw column query includes these openings before vein placement. With large veins enabled, Minecraft's vein rule applies to eligible solids at Y −60 through −8 for iron and Y 0 through 50 for copper. Native surface rules, carvers, ores, features and structures can change the result, including opening tunnels to fluids.
+**Compatibility.** The habitat definitions start from vanilla 1.20.1 spawn, carver and feature lists with Iris climate and colors. Forge modifiers and biome tags still apply. Marker 2 lets selected mod ore placements follow eligible hosts when their generation order permits it. It also extends selected structure lists that name the host directly. Other rules tied to exact biome IDs can still miss an Iris habitat. Auram bundles [Terralith 2.5.4](https://modrinth.com/datapack/terralith) by Stardust Labs separately. These habitats require no Terralith features.
 
-The adapter uses selected [IrisDimensions Overworld 4024 data](src/main/resources/META-INF/auramiris/NOTICE.txt) and a [baked atlas of 66 surface shapes](tools/objects/README.md). See the [public domain dedication](src/main/resources/META-INF/auramiris/IrisDimensions-license.md).
+**Caves and materials.** The sealed tunnels run 12–48 blocks above the world floor (Y −52 to −16 at minimum Y −64). Pack v4 adds High Passes, whose winding passages and larger chambers can join those tunnels. Its range is absolute Y −52 to 28 with 20 blocks of surface clearance. Both Iris profiles carve dry openings without surface entrances or lava. Native carvers and later features can expose openings to water, lava or the surface.
+
+Structure column queries include Iris openings before vein placement. With large veins enabled, Minecraft's vein rule applies to eligible solids at Y −60 through −8 for iron and Y 0 through 50 for copper. Native surface rules, carvers, ores, structures and features still run.
+
+See the [IrisDimensions Overworld 4024 credits and adaptations](src/main/resources/META-INF/auramiris/NOTICE.txt) and [public domain dedication](src/main/resources/META-INF/auramiris/IrisDimensions-license.md).
 
 ## Inspect a test world
 
@@ -72,9 +93,11 @@ Run the adapter wrapper from `adapters/forge1201` with JDK 21 and make JDK 25 av
 ./gradlew clean build
 ```
 
-The build writes `build/libs/AuramIris-5.2.2.jar` without installing it. The jar includes the required compatibility code. No separate JVM agent or JVMDowngrader installation is required at runtime.
+The build writes `build/libs/AuramIris-5.2.3.jar` without installing it. The jar includes the required compatibility code. No separate JVM agent or JVMDowngrader installation is required at runtime.
 
-The adapter uses Gradle 8, ForgeGradle 6 and Java 17 compiler APIs. Its `stageIris` task runs the root Gradle 9 wrapper on JDK 25 with `-PirisRuntimeJava=21` and `-PirisVersion=5.2.2`. This keeps the staged core, SPI and engine version aligned with the adapter while leaving the root default alone. The init script compiles the embedded agent for Java 17 and stages the verified core, SPI, VolmLib stamp and selected dependencies. For a separate adapter copy, pass `-PirisRoot=/absolute/path/to/AuramIris`.
+The adapter uses Gradle 8, ForgeGradle 6 and Java 17 compiler APIs. Use ForgeGradle's transformed game classes to compile the generator. The access transformer exposes the generation settings field needed for the marker 2 ore rules.
+
+The `stageIris` task runs the root Gradle 9 wrapper on JDK 25 with `-PirisRuntimeJava=21` and `-PirisVersion=5.2.3`. This keeps the staged core, SPI and engine version aligned with the adapter while leaving the root default alone. The init script compiles the embedded agent for Java 17 and stages the verified core, SPI, VolmLib stamp and selected dependencies. For a separate adapter copy, pass `-PirisRoot=/absolute/path/to/AuramIris`.
 
 Shadow merges the libraries and ForgeGradle reobfuscates that intermediate jar. `java17Mod` then uses JVMDowngrader 2.0.1 and its matching `downgraded-17` provider to convert the merged bytecode and shade only the required API methods under `art.arcane.iris.auram.internal.compat`. The converter reads Iris and Forge compile classpaths to resolve optional type hierarchies. Only the selected runtime libraries are bundled.
 
@@ -98,6 +121,6 @@ Make Java 17 available to Gradle and supply a local vanilla 1.20.1 jar with offi
 ./gradlew clean build engineSmoke17 -PvanillaJar=/absolute/path/to/official-name-1.20.1.jar
 ```
 
-Run `engineSmoke17` explicitly. The standalone suite checks engine startup, executor saturation, flush failures, shutdown, terrain heights and reopening at world heights 384 and 1088. It also tests command access, terrain inspection, loaded biome lookup, the content probe, paired biome survey, coastal routing, optional survey profile, generator codec, column heights and ore veins.
+Run `engineSmoke17` explicitly. The standalone suite checks engine startup, executor saturation, flush failures, shutdown, terrain heights and reopening at world heights 384 and 1088. It also tests command access, terrain inspection, loaded biome lookup, the content probe, paired biome survey, coastal routing, optional survey profile, generator codec, saved v2 and v3 terrain, clipped cave heights and ore veins.
 
 The suite loads development-name adapter classes ahead of the final jar and exercises the converted engine and resources. Vanilla marks `NoiseBasedChunkGenerator` as `final`. The `stageSmokeGenerator` task puts Forge's version of that one class ahead of vanilla on the test classpath so the adapter can extend it. The test does not launch Forge or verify full-pack placement.

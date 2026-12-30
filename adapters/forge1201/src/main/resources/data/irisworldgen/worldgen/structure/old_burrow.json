@@ -1,0 +1,8 @@
+{
+  "type": "irisworldgen:relic",
+  "kind": "old_burrow",
+  "biomes": "#irisworldgen:has_structure/old_burrow",
+  "step": "surface_structures",
+  "spawn_overrides": {},
+  "terrain_adaptation": "none"
+}

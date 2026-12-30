@@ -1,6 +1,11 @@
 {
   "replace": false,
   "values": [
-    "irisworldgen:calcite_peaks"
+    "irisworldgen:calcite_peaks",
+    "irisworldgen:umbrella_savanna",
+    "irisworldgen:skyreach_pines",
+    "irisworldgen:tropical_plains",
+    "irisworldgen:mesa_hoodoos",
+    "irisworldgen:autumn_tundra"
   ]
 }

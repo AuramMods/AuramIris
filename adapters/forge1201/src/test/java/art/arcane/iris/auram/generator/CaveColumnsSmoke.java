@@ -36,6 +36,7 @@ final class CaveColumnsSmoke {
         ChunkPos chunk() { return new ChunkPos(x >> 4, z >> 4); }
     }
 
+    private static final Site PASS = new Site(5, 0, 70);
     private static final Site CAVE = new Site(-16375, -16387, 50);
     private static final LevelHeightAccessor CLIPPED = LevelHeightAccessor.create(-42, 16);
 
@@ -52,7 +53,7 @@ final class CaveColumnsSmoke {
                         new Site(762, 59, 58, true), new Site(969, 80, 41)));
                 // These two chunks include openings made by Iris's loose rock sweep.
                 check(root, access, preset.apply(base), noise, -123456789L, List.of(new Site(531, -10, 62)));
-                check(root, access, preset.apply(base), noise, 8675309L, List.of(new Site(16, -3, 71)));
+                check(root, access, preset.apply(base), noise, 8675309L, List.of(new Site(16, -3, 71), PASS));
             }
         } finally {
             try (var files = Files.walk(root)) {
@@ -80,6 +81,20 @@ final class CaveColumnsSmoke {
             });
 
             if (seed == 104729L) checkClipped(generator, random);
+            if (seed == 8675309L) {
+                // High Passes spans Y -6 through 12 here, above the original tunnel profile.
+                var clip = LevelHeightAccessor.create(-16, 24);
+                for (var type : Heightmap.Types.values()) {
+                    require(generator.getBaseHeight(PASS.x, PASS.z, type, clip, random) == -6,
+                            "clipped height missed the upper chamber for " + type);
+                }
+                var column = generator.getBaseColumn(PASS.x, PASS.z, bounds, random);
+                for (int y = -6; y <= 12; y++) {
+                    require(column.getBlock(y).is(Blocks.CAVE_AIR), "interrupted v4 chamber at " + y);
+                }
+                require(column.getBlock(13).is(Blocks.RAW_IRON_BLOCK),
+                        "veins crossed the chamber roof");
+            }
             var before = new ArrayList<NoiseColumn>();
             for (Site site : sites) {
                 require(generator.applyAsInt(site.x, site.z) == site.bed, "wrong bed at " + site);

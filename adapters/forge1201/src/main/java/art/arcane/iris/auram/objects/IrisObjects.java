@@ -13,17 +13,19 @@ import net.minecraftforge.registries.DeferredRegister;
 
 /** One ordinary vegetation feature per Iris habitat, referenced directly by its biome. */
 public final class IrisObjects extends Feature<NoneFeatureConfiguration> {
-    private final ObjectSchedule habitat;
+    private final Habitat habitat;
+    private final ObjectSchedule schedule;
 
-    private IrisObjects(ObjectSchedule habitat) {
+    private IrisObjects(Habitat habitat) {
         super(NoneFeatureConfiguration.CODEC);
         this.habitat = habitat;
+        this.schedule = ObjectSchedule.forHabitat(habitat);
     }
 
     public static void register(IEventBus bus) {
         DeferredRegister<Feature<?>> features = DeferredRegister.create(Registries.FEATURE, "irisworldgen");
-        for (ObjectSchedule schedule : ObjectSchedule.values()) {
-            features.register(schedule.biome.location().getPath() + "_objects", () -> new IrisObjects(schedule));
+        for (Habitat habitat : Habitat.values()) {
+            features.register(habitat.featurePath(), () -> new IrisObjects(habitat));
         }
         features.register(bus);
     }
@@ -33,10 +35,10 @@ public final class IrisObjects extends Feature<NoneFeatureConfiguration> {
         if (!(context.level() instanceof WorldGenRegion region)
                 || region.getLevel().dimension() != Level.OVERWORLD
                 || !(context.chunkGenerator() instanceof IrisChunkGenerator iris)
-                || !iris.irisHabitatsEnabled()) return false;
+                || iris.irisHabitatVersion() < habitat.sinceVersion()) return false;
 
         ChunkPos center = region.getCenter();
         if (!center.equals(new ChunkPos(context.origin()))) return false;
-        return habitat.place(region.getSeed(), center, new ObjectRegion(region, habitat.biome));
+        return schedule.place(region.getSeed(), center, new ObjectRegion(region, habitat.biome()));
     }
 }

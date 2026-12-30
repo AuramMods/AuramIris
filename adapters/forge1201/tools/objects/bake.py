@@ -1,4 +1,4 @@
-"""Rebuild the three-habitat IOA1 atlas from Iris Overworld 4024. See README.md."""
+"""Rebuild the nine-habitat IOA1 atlas from Iris Overworld 4024. See README.md."""
 from collections import Counter, deque
 import csv
 import gzip
@@ -14,19 +14,44 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 PACK_SHA256 = 'e3001b2d516a16c916becd1d056c53d300799b58589494cef821987be30c3fa1'
-BIOMES = {
-    'temperate/plains': ['trees/temperate/field-oak', 'rocks/meadow/boulder-nest', 'rocks/woodland/bare-rock'],
-    'temperate/osaka-violet-forest': ['trees/temperate/wisteria-tree', 'trees/temperate/leaning-wisteria-tree'],
-    'mountain/calcite-base': ['rocks/chalk/needles', 'rocks/chalk/outcrop'],
-}
+# This order is the wire format, shared with ObjectAtlas.Family.
+FAMILIES = (
+    ('FIELD_OAK', 'temperate/plains', 'trees/temperate/field-oak'),
+    ('BOULDER_NEST', 'temperate/plains', 'rocks/meadow/boulder-nest'),
+    ('BARE_ROCK', 'temperate/plains', 'rocks/woodland/bare-rock'),
+    ('WISTERIA', 'temperate/osaka-violet-forest', 'trees/temperate/wisteria-tree'),
+    ('LEANING_WISTERIA', 'temperate/osaka-violet-forest', 'trees/temperate/leaning-wisteria-tree'),
+    ('CHALK_NEEDLES', 'mountain/calcite-base', 'rocks/chalk/needles'),
+    ('CHALK_OUTCROP', 'mountain/calcite-base', 'rocks/chalk/outcrop'),
+    ('UMBRELLA_THORN', 'savanna/savanna', 'trees/savanna/umbrella-thorn'),
+    ('SKYREACH_PINE', 'estranged/skyreach-pines', 'trees/estranged/skyreach-pine'),
+    ('DRIFT_MAST', 'swamp/cambian-drift', 'trees/swamp/drift-mast'),
+    ('MANGO_TREE', 'tropical/plains', 'trees/tropical/mango-tree'),
+    ('HOODOOS', 'mesa/mesa', 'rocks/mesa/hoodoos'),
+    ('GOLDEN_LARCH', 'tundra/autumn', 'trees/tundra/golden-larch'),
+    ('YOUNG_UMBRELLA_THORN', 'savanna/savanna', 'trees/savanna/young-umbrella-thorn'),
+    ('HIGHLAND_NEEDLES', 'estranged/skyreach-pines', 'rocks/highland/needles'),
+    ('SNAPPED_DRIFT_MAST', 'swamp/cambian-drift', 'trees/swamp/snapped-drift-mast'),
+    ('JUNGLE_STONES', 'tropical/plains', 'rocks/jungle/jungle-stones'),
+    ('WINDOW_ARCH', 'mesa/mesa', 'rocks/mesa/window-arch'),
+    ('YOUNG_LARCH', 'tundra/autumn', 'trees/tundra/young-larch'),
+)
 
-# Same order as ObjectAtlas.palette(). Wood has three axes and each leaf has six distances.
-WOOD = ('oak_wood', 'dark_oak_wood')
-ROCK = ('stone', 'andesite', 'cobblestone', 'mossy_cobblestone', 'coarse_dirt', 'grass_block',
-        'moss_block', 'calcite', 'diorite', 'tuff', 'white_terracotta')
-LEAF = ('oak_leaves', 'azalea_leaves', 'jungle_leaves', 'cherry_leaves')
-ROCK_START = len(WOOD) * 3
-LEAF_START = ROCK_START + len(ROCK)
+# IOA1 uses starting palette IDs, not species ordinals. Preserve the original 0..40.
+WOOD = {'oak_wood': 0, 'dark_oak_wood': 3, 'acacia_wood': 41,
+        'spruce_wood': 44, 'stripped_dark_oak_wood': 47}
+ROCK = {'stone': 6, 'andesite': 7, 'cobblestone': 8, 'mossy_cobblestone': 9,
+        'coarse_dirt': 10, 'grass_block': 11, 'moss_block': 12, 'calcite': 13,
+        'diorite': 14, 'tuff': 15, 'white_terracotta': 16, 'terracotta': 74,
+        'orange_terracotta': 75, 'red_terracotta': 76, 'light_gray_terracotta': 77,
+        'brown_terracotta': 78, 'yellow_terracotta': 79, 'deepslate': 80, 'cobbled_deepslate': 81}
+LEAF = {'oak_leaves': 17, 'azalea_leaves': 23, 'jungle_leaves': 29, 'cherry_leaves': 35,
+        'acacia_leaves': 50, 'spruce_leaves': 56, 'dark_oak_leaves': 62, 'mangrove_leaves': 68}
+AXIS = {code + i: axis for code in WOOD.values() for i, axis in enumerate('xyz')}
+DISTANCE = {code + i: i + 1 for code in LEAF.values() for i in range(6)}
+FALLBACK = {'red_sand': 'orange_terracotta', 'orange_poplar_leaves': 'jungle_leaves',
+            'yellow_poplar_leaves': 'jungle_leaves'}
+LEGACY_SHA256 = '47164d5b112c41662d2156a5233e92922086f527439b44b9f3b6c9681e6d0df4'
 
 
 def digest(data):
@@ -41,25 +66,25 @@ def inputs(pack, out):
         used[path] = digest(data)
         return data
 
-    def resolve(key):
-        return json.loads(read(key + '.json')) if isinstance(key, str) else key
+    def expand(value):
+        if isinstance(value, str) and value.startswith('snippet/'):
+            # Nested tree children omit their procedural-part category in release 4024.
+            key = value.replace('snippet/trees/', 'snippet/procedural-part/trees/')
+            return expand(json.loads(read(key + '.json')))
+        if isinstance(value, dict):
+            return {k: expand(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [expand(v) for v in value]
+        return value
 
-    for biome, keys in BIOMES.items():
-        recipes = resolve('biomes/' + biome)['proceduralObjects']['recipes']
-        placements[biome] = []
-        for key in keys:
-            path = 'procedural/' + key
-            placement, = [p for p in recipes if p['place'] == [path]]
-            placements[biome].append(placement)
-            obj = resolve(path)
-            for field in ('parts', 'themes'):
-                if field in obj:
-                    obj[field] = list(map(resolve, obj[field]))
-            definitions.append(obj)
+    for _, biome, key in FAMILIES:
+        recipes = json.loads(read('biomes/' + biome + '.json'))['proceduralObjects']['recipes']
+        path = 'procedural/' + key
+        placement, = [p for p in recipes if p['place'] == [path]]
+        placements.setdefault(biome, []).append(placement)
+        definitions.append(expand(json.loads(read(path + '.json'))))
     (out / 'IrisDimensions-license.md').write_bytes(read('IrisDimensions-license.md'))
-    manifest = dict(archive=PACK_SHA256, placements=placements, sha256=used)
-    (out / 'sources.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    return definitions
+    return definitions, dict(archive=PACK_SHA256, placements=placements, sha256=used, fallbacks=FALLBACK)
 
 
 def grow(definitions, java, iris, cp):
@@ -85,25 +110,30 @@ def encode(raw, seed, variant):
     actual, index, growth_seed, joins, param = header.split()
     assert (int(actual), int(index)) == (seed, variant)
     solid, leaves, blooms = {}, {}, set()
+    roles, replaced = Counter(), Counter()
     for line in lines:
         x, y, z, role, axis, block = line.split()
         p = (int(x), int(y), int(z))
         if p[1] < 0:
             continue  # Never excavate soil for roots or buried rock.
         assert block.startswith('minecraft:') and p not in solid and p not in leaves
+        roles[role] += 1
         name = block[10:]
+        if name in FALLBACK:
+            replaced[name] += 1
+            name = FALLBACK[name]
         if name in WOOD:
-            solid[p] = WOOD.index(name) * 3 + 'XYZ'.index(axis)
+            solid[p] = WOOD[name] + 'XYZ'.index(axis)
         elif name in LEAF:
-            leaves[p] = LEAF_START + LEAF.index(name) * 6
+            leaves[p] = LEAF[name]
             if role == 'bloom':
                 blooms.add(p)
         else:
-            solid[p] = ROCK_START + ROCK.index(name)
+            solid[p] = ROCK[name]
 
     # Six-face distance across mixed species. Trim unreachable ends instead of forcing persistence.
     cells = solid.copy()
-    queue = deque((p, 0) for p, code in solid.items() if code < ROCK_START)
+    queue = deque((p, 0) for p, code in solid.items() if code in AXIS)
     while queue:
         p, d = queue.popleft()
         if d < 6:
@@ -118,28 +148,33 @@ def encode(raw, seed, variant):
         while (x, y - length, z) in visible_blooms:
             length += 1
         curtain = max(curtain, length)
-    assert not leaves or blooms
     assert not blooms or curtain >= 2
     body = bytearray()
     for x, y, z in sorted(cells, key=lambda p: (p not in solid, p[1], p[0], p[2])):
         body.extend(struct.pack('>bBbB', x, y, z, cells[x,y,z]))
     row = dict(seed=seed, index=variant, growth_seed=growth_seed, joins=joins, leaf_param=param,
                raw=len(lines), buried=len(lines)-len(cells)-len(leaves), trimmed=len(leaves),
-               bloom=len(visible_blooms), longest_curtain=curtain, grid_sha256=digest(body))
+               bloom=len(visible_blooms), longest_curtain=curtain, grid_sha256=digest(body),
+               surface_roles=json.dumps(roles, sort_keys=True, separators=(',', ':')),
+               replacements=json.dumps(replaced, sort_keys=True, separators=(',', ':')))
     return struct.pack('>H', len(cells)) + body, row
 
 
-def verify(body, row, unique):
+def verify(body, row, unique, tree):
     grid = {(x,y,z):c for x,y,z,c in struct.iter_unpack('>bBbB', body)}
-    assert len(grid) * 4 == len(body)
-    solid = {p for p, c in grid.items() if c < LEAF_START}
-    wood = {p for p in solid if grid[p] < ROCK_START}
-    if wood:
-        assert solid == wood and (0,0,0) in wood
+    assert grid and len(grid) * 4 == len(body)
+    solid = {p for p, c in grid.items() if c not in DISTANCE}
+    wood = {p for p in solid if grid[p] in AXIS}
+    if tree:
+        assert wood and solid == wood and len(wood) < len(grid)
     else:
-        assert len(solid) == len(grid)
+        assert not wood and solid == grid.keys()
+    assert list(grid) == sorted(grid, key=lambda p: (p not in solid, p[1], p[0], p[2]))
+    reasons = []
+    if tree and (0,0,0) not in wood:
+        reasons.append('no central trunk')
     pending = solid.copy()
-    parts = 0
+    parts = floating = 0
     while pending:
         group = [pending.pop()]
         for p in group:
@@ -147,11 +182,22 @@ def verify(body, row, unique):
                 if q in pending:
                     pending.remove(q)
                     group.append(q)
-        assert min(p[1] for p in group) == 0
+        if min(p[1] for p in group) > 0:
+            floating += 1
         parts += 1
-    assert not wood or parts == 1
-    # Independently check the leaf recurrence and that all orientations are distinct by geometry.
-    distance = {p: 0 if p in solid else 1 + (c - LEAF_START) % 6 for p,c in grid.items()}
+    if floating:
+        reasons.append('floating component')
+    if tree and parts != 1:
+        reasons.append('disconnected wood')
+    x,y,z = zip(*grid)
+    radius = max(map(abs, x+z))
+    if radius > 15:
+        reasons.append('radius ' + str(radius))
+    if reasons:
+        return reasons
+
+    # Verify the stored recurrence independently of the BFS that assigned distances.
+    distance = {p: 0 if p in solid else DISTANCE[c] for p,c in grid.items()}
     for p in grid.keys() - solid:
         assert distance[p] == 1 + min(distance.get(q, 7) for q in neighbors(p))
     oriented = frozenset(grid)
@@ -159,16 +205,15 @@ def verify(body, row, unique):
         assert oriented not in unique
         unique.add(oriented)
         oriented = frozenset((-z,y,x) for x,y,z in oriented)
-    x,y,z = zip(*grid)
-    assert max(map(abs, x+z)) <= 15
     types = Counter(grid.values())
     row.update(count=len(grid), width=max(x)-min(x)+1, height=max(y)+1, depth=max(z)-min(z)+1,
-               min_x=min(x), max_x=max(x), min_z=min(z), max_z=max(z),
-               feet=sum(p[1] == 0 for p in solid), components=parts,
-               wood_x=types[0]+types[3], wood_y=types[1]+types[4], wood_z=types[2]+types[5],
-               max_distance=max(distance.values()),
-               **{name:sum(types[LEAF_START+6*i+d] for d in range(6)) for i,name in enumerate(LEAF)},
-               **{name:types[ROCK_START+i] for i,name in enumerate(ROCK)})
+               min_x=min(x), max_x=max(x), min_z=min(z), max_z=max(z), radius=radius,
+               feet=sum(p[1] == 0 for p in solid), components=parts, max_distance=max(distance.values()),
+               **{'wood_' + a: sum(types[c] for c in AXIS if AXIS[c] == a) for a in 'xyz'},
+               **{name:sum(types[start+i] for i in range(3)) for name,start in WOOD.items()},
+               **{name:sum(types[start+i] for i in range(6)) for name,start in LEAF.items()},
+               **{name:types[code] for name,code in ROCK.items()})
+    return []
 
 
 def bake(source, java, iris, cpfile, out):
@@ -178,16 +223,32 @@ def bake(source, java, iris, cpfile, out):
     if digest(source.read_bytes()) != PACK_SHA256:
         raise ValueError('Expected the pinned 4024 archive')
     with zipfile.ZipFile(source) as pack:
-        definitions = inputs(pack, out)
+        definitions, manifest = inputs(pack, out)
     raw = iter(grow(definitions, java, iris, cpfile.read_text().strip()))
     rows, atlas, unique = [], bytearray(b'IOA1'), set()
-    for obj in definitions:
-        atlas.extend(struct.pack('>IB', obj['seed'], obj['variants']))
+    manifest['families'] = {}
+    for (family, biome, key), obj in zip(FAMILIES, definitions, strict=True):
+        bodies, rejected, mask = [], {}, 0
         for index in range(obj['variants']):
             body, row = encode(next(raw), obj['seed'], index)
-            verify(body[2:], row, unique)
-            atlas.extend(body)
+            reasons = verify(body[2:], row, unique, key.startswith('trees/'))
+            if reasons:
+                rejected[index] = reasons
+                continue
+            row.update(family=family, runtime_index=len(bodies))
+            mask |= 1 << index
+            bodies.append(body)
             rows.append(row)
+        if not bodies:
+            raise ValueError(f'No supported variants for {family}: {rejected}')
+        atlas.extend(struct.pack('>IB', obj['seed'], len(bodies)))
+        atlas.extend(b''.join(bodies))
+        manifest['families'][family] = dict(biome=biome, recipe='procedural/' + key, seed=obj['seed'],
+                                            drawn=obj['variants'], retained=len(bodies),
+                                            source_mask=hex(mask), rejected=rejected)
+        print(f"{family}: {len(bodies)}/{obj['variants']} mask={mask:#x}")
+    assert digest(atlas[:91559]) == LEGACY_SHA256, 'Changed the original seven families'
+    (out / 'sources.json').write_text(json.dumps(manifest, indent=2) + '\n')
     assert next(raw, None) is None
     dest = out / 'habitats.ioa.gz'
     with dest.open('wb') as f, gzip.GzipFile(filename='', fileobj=f, mode='wb', mtime=0) as gz:

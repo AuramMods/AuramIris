@@ -36,17 +36,23 @@ public final class GrowObjects {
 
     // MaterialPainter subset for 4024. No block registry, rules use only height and UP.
     // Sample the same weighted block names as IrisMaterialPalette.get on an unseeded style.
-    private record Palette(KList<String> choices, CNG noise, double zoom) {
+    private record Palette(KList<String> choices, IrisMaterialPalette source, long seed,
+                           Map<Integer, CNG> generators) {
         static Palette of(IrisMaterialPalette source, long seed) {
             KList<String> names = new KList<>();
             for (var block : source.getPalette()) {
                 for (int i = 0; i < block.getWeight(); i++) names.add(block.getBlock());
             }
             if (source.getStyle().isSeeded()) throw new IllegalArgumentException("World seed required");
-            return new Palette(names, source.createLayerGenerator(seed - 23_498_896L + names.size(), null), source.getZoom());
+            return new Palette(names, source, seed - 23_498_896L + names.size(), new HashMap<>());
         }
 
-        String at(int x, int y, int z) {
+        // BlockChoice.at gives each stratum a distinct seed and samples at its band index.
+        String at(int x, int y, int z, int bands) {
+            int band = bands > 0 ? Math.floorDiv(y, bands) : 0;
+            if (bands > 0) y = band;
+            double zoom = source.getZoom();
+            CNG noise = generators.computeIfAbsent(band, b -> source.createLayerGenerator(seed + b * 31L, null));
             return noise.fit(choices, x / zoom, y / zoom, z / zoom);
         }
     }
@@ -88,13 +94,15 @@ public final class GrowObjects {
                     return r.choice().block();
             }
             var palette = palettes.get(m.role());
-            return palette == null ? m.choice().block() : palette.at(x, y, z);
+            return palette == null ? m.choice().block() : palette.at(x, y, z, m.choice().bands());
         }
     }
 
     public static void main(String[] args) throws Exception {
-        var materials = Map.of("heartwood", role("oak_wood"), "crown", role("oak_leaves"),
-                "bloom", role("oak_leaves"), "rock", role("stone"), "seam", role("andesite"), "rubble", role("cobblestone"));
+        // Use the painted material, including rule replacements, to distinguish firm cells from leaves.
+        var wood = role("oak_wood");
+        var leaves = role("oak_leaves");
+        var stone = role("stone");
         var gson = new Gson();
         var input = new BufferedReader(new InputStreamReader(System.in));
         for (String line; (line = input.readLine()) != null;) {
@@ -110,9 +118,8 @@ public final class GrowObjects {
                 var paint = new Paint(recipe, grid, seed);
                 var painted = new Long2ObjectOpenHashMap<NativeBlockState>();
                 for (long p : grid.cells().keySet()) {
-                    var material = materials.get(grid.roleName(grid.get(p).role()));
-                    if (material == null) throw new IllegalStateException("Unknown role");
-                    painted.put(p, paint.at(grid, p).equals("minecraft:azalea_leaves") ? materials.get("crown") : material);
+                    String name = paint.at(grid, p);
+                    painted.put(p, name.endsWith("_leaves") ? leaves : name.endsWith("_wood") ? wood : stone);
                 }
                 int joins = EdgeJoiner.join(grid, painted).size();
                 System.out.println(source.seed()+" "+i+" "+seed+" "+joins+" "+recipe.params().getOrDefault("leaf", 0.0));

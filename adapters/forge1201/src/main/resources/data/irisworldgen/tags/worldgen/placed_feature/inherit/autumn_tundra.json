@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    {"id": "bewitchment:ore_salt_lower", "required": false},
+    {"id": "bewitchment:ore_salt_upper", "required": false},
+    {"id": "bewitchment:ore_silver", "required": false},
+    {"id": "bewitchment:ore_silver_lower", "required": false}
+  ]
+}

@@ -2,9 +2,13 @@ package art.arcane.iris.auram.objects;
 
 import art.arcane.iris.auram.objects.ObjectAtlas.Family;
 import art.arcane.iris.auram.objects.ObjectAtlas.Shape;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.SharedConstants;
@@ -24,11 +28,16 @@ public final class ObjectAtlasSmoke {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         Set<Set<BlockPos>> silhouettes = new HashSet<>();
-        int total = 0;
+        MessageDigest fingerprint = sha256();
+        int variants = 0, total = 0, feet = 0;
         for (Family family : Family.values()) {
+            append(fingerprint, family + " " + family.seed() + " " + family.variants());
             for (int i = 0; i < family.variants(); i++) {
                 Shape base = ObjectAtlas.shape(family, i, 0);
+                variants++;
                 total += base.size();
+                feet += base.footCount();
+                fingerprint(base, fingerprint);
                 for (int t = 0; t < 4; t++) {
                     Shape s = ObjectAtlas.shape(family, i, t);
                     require(s == ObjectAtlas.shape(family, i, t - 4), "uncached rotation");
@@ -37,12 +46,53 @@ public final class ObjectAtlasSmoke {
                     require(silhouettes.add(checkShape(s)), "duplicate silhouette");
                 }
             }
+            if (family == Family.CHALK_OUTCROP) {
+                require(variants == 66 && total == 22847, "incomplete legacy atlas");
+                checkDigest(fingerprint, "f58c4008e7e6c8a2de99a62ab4288de82d3d0eede63a371166aa5572002b0c7a");
+            }
         }
-        require(silhouettes.size() == 264 && total == 22847, "incomplete atlas");
-        System.out.println("Iris object atlas passed: " + total + " base cells, " + silhouettes.size() + " silhouettes");
+        checkDigest(fingerprint, "66ba3db1169ea3f6a15210eeceff15b8b6cedc7a6f6e340b3723bc8979409eef");
+        require(variants == 169 && silhouettes.size() == 676 && total == 63582 && feet == 6080, "incomplete atlas");
+        System.out.println("Iris object atlas passed: " + variants + " shapes, " + total + " base cells, "
+                + feet + " feet, " + silhouettes.size() + " silhouettes");
+    }
+
+    // Compare the actual decoded state and cell order to the independent IOA1 bake.
+    // Registry names are stable across environments, unlike numeric registry IDs.
+    private static void fingerprint(Shape shape, MessageDigest digest) {
+        append(digest, Integer.toString(shape.size()));
+        for (int i = 0; i < shape.size(); i++) {
+            BlockState state = shape.state(i);
+            String block = state.getBlockHolder().unwrapKey().orElseThrow().location().toString();
+            if (state.getBlock() instanceof LeavesBlock) {
+                block += " " + state.getValue(LeavesBlock.DISTANCE);
+            } else if (shape.family().tree()) {
+                block += " " + state.getValue(RotatedPillarBlock.AXIS).getName();
+            }
+            append(digest, shape.dx(i) + " " + shape.dy(i) + " " + shape.dz(i) + " " + block);
+        }
+    }
+
+    private static void append(MessageDigest digest, String line) {
+        digest.update(line.getBytes(StandardCharsets.UTF_8));
+        digest.update((byte) '\n');
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void checkDigest(MessageDigest digest, String expected) {
+        String actual = HexFormat.of().formatHex(digest.digest());
+        require(actual.equals(expected), "unexpected decoded atlas digest " + actual);
     }
 
     private static void checkTurn(Shape s, Shape next) {
+        require(s.footCount() == next.footCount() && s.solidCount() == next.solidCount(), "rotated support counts");
         for (int i = 0; i < s.size(); i++) {
             require(next.dx(i) == -s.dz(i) && next.dz(i) == s.dx(i) && next.dy(i) == s.dy(i), "wrong turn");
             BlockState expected = s.state(i);
@@ -87,12 +137,23 @@ public final class ObjectAtlasSmoke {
                 solids.add(pos);
                 if (y == 0) feet.add(pos);
                 if (s.family().tree()) {
-                    require(state.is(s.family() == Family.FIELD_OAK ? Blocks.OAK_WOOD : Blocks.DARK_OAK_WOOD), "wrong wood");
+                    require(switch (s.family()) {
+                        case FIELD_OAK, MANGO_TREE -> state.is(Blocks.OAK_WOOD);
+                        case WISTERIA, LEANING_WISTERIA -> state.is(Blocks.DARK_OAK_WOOD);
+                        case UMBRELLA_THORN, YOUNG_UMBRELLA_THORN -> state.is(Blocks.ACACIA_WOOD);
+                        case SKYREACH_PINE, GOLDEN_LARCH, YOUNG_LARCH -> state.is(Blocks.SPRUCE_WOOD);
+                        case DRIFT_MAST, SNAPPED_DRIFT_MAST ->
+                                state.is(Blocks.DARK_OAK_WOOD) || state.is(Blocks.STRIPPED_DARK_OAK_WOOD);
+                        default -> false;
+                    }, "wrong wood in " + s.family());
                     axes |= 1 << state.getValue(RotatedPillarBlock.AXIS).ordinal();
+                } else {
+                    require(state == state.getBlock().defaultBlockState(), "non-default rock state");
                 }
                 if (state.is(Blocks.CALCITE)) chalk++;
             }
         }
+        require(!feet.isEmpty() && feet.size() == s.footCount() && solids.size() == s.solidCount(), "bad footing");
         require(s.minX() == left && s.maxX() == right && s.minZ() == back && s.maxZ() == front
                 && s.height() == top + 1, "wrong bounds");
         for (int base = -16; base < 16; base++) {
@@ -101,9 +162,10 @@ public final class ObjectAtlasSmoke {
             }
         }
         if (s.family().tree()) {
-            require(feet.contains(BlockPos.ZERO) && axes == 7, "missing trunk or axis");
+            require(feet.contains(BlockPos.ZERO) && cells.size() > solids.size(), "missing trunk or foliage");
+            require(axes == 7 || s.family() == Family.YOUNG_UMBRELLA_THORN, "missing timber axis");
             checkLeaves(cells, solids);
-            if (s.family() != Family.FIELD_OAK) {
+            if (s.family() == Family.WISTERIA || s.family() == Family.LEANING_WISTERIA) {
                 require(jungle >= 50 && cherry > 0, "missing wisteria bloom");
                 double offset = Math.hypot(leafX, leafZ) / (cells.size() - solids.size());
                 require(s.family() == Family.WISTERIA ? offset < 1.5 : offset > 2, "wrong canopy lean");

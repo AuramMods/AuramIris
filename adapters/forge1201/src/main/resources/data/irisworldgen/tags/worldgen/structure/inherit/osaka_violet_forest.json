@@ -1,0 +1,29 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "astral_dimension:ambushed_gateway",
+      "required": false
+    },
+    {
+      "id": "butchery:butchers_house",
+      "required": false
+    },
+    {
+      "id": "windmill:windmill",
+      "required": false
+    },
+    {
+      "id": "hexerei:baba_yaga_hut",
+      "required": false
+    },
+    {
+      "id": "hexerei:nature_coven",
+      "required": false
+    },
+    {
+      "id": "hexerei:owl_post_office",
+      "required": false
+    }
+  ]
+}

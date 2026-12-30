@@ -2,6 +2,7 @@ package art.arcane.iris.auram.generator;
 
 import art.arcane.iris.auram.engine.AuramEngine;
 import art.arcane.iris.auram.engine.CampPlanner;
+import art.arcane.iris.auram.engine.RelicPlanner;
 import art.arcane.iris.generation.mantle.AuramCaveMask;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -86,6 +87,18 @@ final class IrisTerrain implements AutoCloseable {
         try {
             AuramEngine active = engine;
             return active == null ? Optional.empty() : active.planCamp(x, z, layoutSeed, packedColumns, habitat);
+        } finally {
+            queries.unlock();
+        }
+    }
+
+    Optional<CampPlanner.Plan> planRelic(RelicPlanner.Kind kind, int x, int z, long layoutSeed,
+                                         LongBinaryOperator packedColumns, CampPlanner.Habitat habitat) {
+        queries.lock();
+        try {
+            AuramEngine active = engine;
+            if (active == null) return Optional.empty();
+            return active.planRelic(kind, x, z, layoutSeed, packedColumns, habitat);
         } finally {
             queries.unlock();
         }

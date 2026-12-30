@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "astral_dimension:ambushed_gateway",
+      "required": false
+    },
+    {
+      "id": "butchery:butchers_house",
+      "required": false
+    },
+    {
+      "id": "butchery:vindicator_butchers_house",
+      "required": false
+    },
+    {
+      "id": "windmill:windmill",
+      "required": false
+    }
+  ]
+}

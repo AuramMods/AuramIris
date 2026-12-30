@@ -1,0 +1,8 @@
+{
+  "type": "irisworldgen:relic",
+  "kind": "plains_stone_circle",
+  "biomes": "#irisworldgen:has_structure/plains_stone_circle",
+  "step": "surface_structures",
+  "spawn_overrides": {},
+  "terrain_adaptation": "none"
+}

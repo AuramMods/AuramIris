@@ -2,8 +2,11 @@ package art.arcane.iris.auram.generator;
 
 import art.arcane.iris.auram.engine.AuramEngine.HabitatSample;
 import art.arcane.iris.auram.engine.TerrainColumn;
+import art.arcane.iris.auram.objects.Habitat;
 import com.mojang.serialization.Codec;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Function;
@@ -14,11 +17,9 @@ import net.minecraft.core.HolderGetter;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
-import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.registries.DeferredRegister;
@@ -38,34 +39,58 @@ public final class IrisBiomeSource extends BiomeSource implements AutoCloseable 
     }
 
     /** Resolve references during registry decode, leaving biome values untouched until freeze. */
-    public record Habitats(Holder<Biome> plains, Holder<Biome> osaka, Holder<Biome> calcite) {
-        public static Habitats resolve(HolderGetter<Biome> biomes) {
-            return new Habitats(biomes.getOrThrow(key("temperate_plains")),
-                    biomes.getOrThrow(key("osaka_violet_forest")), biomes.getOrThrow(key("calcite_peaks")));
-        }
+    public static final class Habitats {
+        static final int LATEST_VERSION = 2;
 
-        private static ResourceKey<Biome> key(String path) {
-            return ResourceKey.create(Registries.BIOME, Objects.requireNonNull(ResourceLocation.tryBuild("irisworldgen", path)));
-        }
+        private record Bound(Habitat definition, Holder<Biome> target) {}
 
-        private Holder<Biome> select(Holder<Biome> host, HabitatSample land, int ground) {
-            double rank = land.rank();
-            if (land.region().equals("tidewater")) {
-                boolean downs = land.profile().equals("downs");
-                boolean hills = land.profile().equals("foothills");
-                if (host.is(Biomes.PLAINS) && ground <= 96
-                        && ((downs && rank <= 0.175) || (hills && rank > 0.5 && rank <= 0.675))) {
-                    return plains;
-                }
-                if (host.is(Biomes.FOREST) && ground <= 105
-                        && ((downs && rank > 0.20 && rank <= 0.375) || (hills && rank > 0.80))) {
-                    return osaka;
-                }
-            } else if (host.is(Biomes.STONY_PEAKS) && ground >= 86 && land.region().equals("highlands")
-                    && land.profile().equals("summits") && rank > 0.5 && rank <= 0.80) {
-                return calcite;
+        private final int version;
+        private final List<Holder<Biome>> ordered;
+        private final Map<ResourceKey<Biome>, Bound> byHost;
+
+        private Habitats(HolderGetter<Biome> biomes, int version) {
+            if (version < 1 || version > LATEST_VERSION) {
+                throw new IllegalArgumentException("Unsupported Iris habitat version: " + version);
             }
-            return host;
+            this.version = version;
+            var routes = new LinkedHashMap<ResourceKey<Biome>, Bound>();
+            for (Habitat definition : Habitat.values()) {
+                if (definition.sinceVersion() > version) continue;
+                var bound = new Bound(definition, biomes.getOrThrow(definition.biome()));
+                if (routes.putIfAbsent(definition.host(), bound) != null) {
+                    throw new IllegalStateException("Duplicate habitat host: " + definition.host());
+                }
+            }
+            ordered = routes.values().stream().map(Bound::target).toList();
+            byHost = Map.copyOf(routes);
+        }
+
+        public static Habitats resolve(HolderGetter<Biome> biomes) {
+            return resolve(biomes, LATEST_VERSION);
+        }
+
+        public static Habitats resolve(HolderGetter<Biome> biomes, int version) {
+            return new Habitats(biomes, version);
+        }
+
+        public int version() { return version; }
+        public List<Holder<Biome>> ordered() { return ordered; }
+
+        public Holder<Biome> holder(Habitat definition) {
+            Bound bound = byHost.get(definition.host());
+            if (bound == null || bound.definition() != definition) {
+                throw new IllegalArgumentException("Habitat unavailable in version " + version + ": " + definition);
+            }
+            return bound.target();
+        }
+
+        public Holder<Biome> plains() { return holder(Habitat.TEMPERATE_PLAINS); }
+        public Holder<Biome> osaka() { return holder(Habitat.OSAKA_VIOLET_FOREST); }
+        public Holder<Biome> calcite() { return holder(Habitat.CALCITE_PEAKS); }
+
+        private Bound route(Holder<Biome> winner) {
+            ResourceKey<Biome> key = winner.unwrapKey().orElse(null);
+            return key == null ? null : byHost.get(key);
         }
     }
 
@@ -96,8 +121,7 @@ public final class IrisBiomeSource extends BiomeSource implements AutoCloseable 
 
     @Override
     protected Stream<Holder<Biome>> collectPossibleBiomes() {
-        return Stream.concat(delegate.possibleBiomes().stream(),
-                Stream.of(habitats.plains(), habitats.osaka(), habitats.calcite()));
+        return Stream.concat(delegate.possibleBiomes().stream(), habitats.ordered().stream());
     }
 
     private static final int MIN_GROUND = 66;
@@ -106,24 +130,23 @@ public final class IrisBiomeSource extends BiomeSource implements AutoCloseable 
     @Override
     public Holder<Biome> getNoiseBiome(int qx, int qy, int qz, Climate.Sampler sampler) {
         Holder<Biome> host = delegate.getNoiseBiome(qx, qy, qz, sampler);
-        if (qy < QuartPos.fromBlock(MIN_GROUND) - BELOW_SURFACE_QUARTS
-                || !(host.is(Biomes.PLAINS) || host.is(Biomes.FOREST) || host.is(Biomes.STONY_PEAKS))) {
-            return host;
-        }
+        if (qy < QuartPos.fromBlock(MIN_GROUND) - BELOW_SURFACE_QUARTS) return host;
         SurfaceCache active = surface;
         if (active == null) return host;
+        var route = habitats.route(host);
+        if (route == null) return host;
         HabitatSample land = active.get(QuartPos.toBlock(qx), QuartPos.toBlock(qz));
         if (land == null || TerrainColumn.channel(land.column())) return host;
         int ground = TerrainColumn.groundY(land.column());
         int qGround = QuartPos.fromBlock(ground);
         if (ground < MIN_GROUND || qy < qGround - BELOW_SURFACE_QUARTS) return host;
 
-        Holder<Biome> selected = habitats.select(host, land, ground);
+        if (!route.definition().matches(land, ground)) return host;
         // Keep sky searches over the same host. Never advertise an island above a different ground winner.
-        if (selected != host && qy != qGround && delegate.getNoiseBiome(qx, qGround, qz, sampler) != host) {
+        if (qy != qGround && delegate.getNoiseBiome(qx, qGround, qz, sampler) != host) {
             return host;
         }
-        return selected;
+        return route.target();
     }
 
     @Override

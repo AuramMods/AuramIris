@@ -19,6 +19,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.ChunkPos;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -49,6 +50,7 @@ public final class AuramEngineSmoke {
             long[] first = generate(world, registries, height, cacheSize, false);
             Path dimension = world.resolve("iris/packs/auram/dimensions/auram.json");
             String original = Files.readString(dimension);
+            checkFreshPack(world.resolve("iris/packs/auram"), original);
             var installedAt = Files.getLastModifiedTime(dimension);
             try (var rejected = AuramEngine.open(world, 123456789L, -64, incompatible, incompatible,
                     registries, Thread.currentThread())) {
@@ -65,7 +67,8 @@ public final class AuramEngineSmoke {
             require(original.equals(Files.readString(dimension)) && installedAt.equals(Files.getLastModifiedTime(dimension)),
                     "Reopened world replaced its pack");
             checkNegativeGround(world.resolve("submerged"), registries, height);
-            checkSavedV2(world.resolve("legacy"), registries, height);
+            checkSavedPack(world.resolve("v2"), registries, height, 2);
+            checkSavedPack(world.resolve("v3"), registries, height, 3);
             System.out.println("PASS height=" + height + " origin and terrain profiles repeated, incompatible pack rejected and preserved");
         } finally {
             try (var files = Files.walk(world)) {
@@ -97,27 +100,66 @@ public final class AuramEngineSmoke {
         require(!IrisPlatforms.isBound(), "Submerged world leaked platform");
     }
 
-    private static void checkSavedV2(Path world, RegistryAccess access, int height) throws Exception {
-        // Recreate the pre-cave pack in a disposable save, before the bundled v3 opens it.
+    private static void checkFreshPack(Path pack, String saved) throws IOException {
+        var dimension = JsonParser.parseString(saved).getAsJsonObject();
+        var caves = dimension.getAsJsonArray("caves");
+        require(caves.size() == 2 && caves.get(0).getAsString().equals("noise/shared/shallow/sealed-tunnels")
+                && caves.get(1).getAsString().equals("shapes/stone/high-passes"), "wrong v4 cave profiles");
+        for (var cave : caves) {
+            require(Files.isRegularFile(pack.resolve("caves/" + cave.getAsString() + ".json")), "missing " + cave);
+        }
+        for (String key : List.of("camp/plains-camp", "ruin/old-burrow", "stone-circle/plains-stone-circle")) {
+            String json = Files.readString(pack.resolve("structures/generated/" + key + ".json"));
+            require(JsonParser.parseString(json).getAsJsonObject().has("layout"), "missing layout in " + key);
+        }
+    }
+
+    private static void checkSavedPack(Path world, RegistryAccess access, int height, int version) throws Exception {
+        // Recreate each shipped pack in a disposable save. v2 predates caves and camp, v3 has both.
         Path pack = PilotPack.install(world.resolve("iris/packs"), -64, height, height);
         Path file = pack.resolve("dimensions/auram.json");
         var dimension = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-        dimension.addProperty("version", 2);
-        dimension.addProperty("carvingEnabled", false);
-        dimension.remove("caves");
-        dimension.remove("caveLavaHeight");
-        Files.delete(pack.resolve("caves/noise/shared/shallow/sealed-tunnels.json"));
+        dimension.addProperty("version", version);
+        if (version == 2) {
+            dimension.addProperty("carvingEnabled", false);
+            dimension.remove("caves");
+            dimension.remove("caveLavaHeight");
+        } else {
+            dimension.getAsJsonArray("caves").remove(1);
+        }
+        var additions = version == 2
+                ? List.of("caves", "loot", "procedural", "snippet", "structures")
+                : List.of("caves/shapes", "loot/buildings", "loot/sites/temple.json", "procedural/buildings",
+                        "procedural/sites/circle", "snippet/procedural-part/burrow", "snippet/procedural-theme",
+                        "structures/generated/ruin", "structures/generated/stone-circle");
+        var removed = new ArrayList<Path>();
+        for (String path : additions) {
+            try (var files = Files.walk(pack.resolve(path))) {
+                removed.addAll(files.filter(Files::isRegularFile).toList());
+            }
+        }
+        for (Path path : removed) Files.delete(path);
         String saved = dimension.toString();
         Files.writeString(file, saved);
         var installedAt = Files.getLastModifiedTime(file);
-        try (var engine = open(world, access, 123456789L, height)) {
-            require("auram v2".equals(engine.dimensionLabel()), "upgraded saved dimension");
-            // AuramIris 5.2.1 engineSmoke17, same seed and chunk on both spans.
-            long expected = height == 384 ? 1132110883093994838L : -602616718904312490L;
-            require(checkChunk(engine, -1, -1, height, true) == expected, "v2 raw terrain changed");
+        long seed = version == 2 ? 123456789L : 8675309L;
+        try (var engine = open(world, access, seed, height)) {
+            require(("auram v" + version).equals(engine.dimensionLabel()), "upgraded saved dimension");
+            if (version == 2) {
+                // AuramIris 5.2.1 engineSmoke17, same seed and chunk on both spans.
+                long expected = height == 384 ? 1132110883093994838L : -602616718904312490L;
+                require(checkChunk(engine, -1, -1, height, true) == expected, "v2 raw terrain changed");
+            } else {
+                // AuramIris 5.2.2 origin. The v4 chamber in CaveColumnsSmoke is solid here.
+                long expected = height == 384 ? 1586364135507581552L : 4401019644150162032L;
+                require(checkChunk(engine, 0, 0, height, true) == expected, "v3 raw terrain changed");
+                var mask = engine.caveMask(0, 0);
+                require(mask.contains(5, -16, 0) && !mask.contains(5, 0, 0), "wrong saved tunnels");
+            }
         }
         require(Files.readString(file).equals(saved) && installedAt.equals(Files.getLastModifiedTime(file)),
-                "replaced the saved v2 pack");
+                "replaced the saved v" + version + " pack");
+        for (Path path : removed) require(Files.notExists(path), "added a bundled resource to an old pack: " + path);
     }
 
     public static AuramEngine open(Path world, RegistryAccess access, long seed, int height) {
@@ -212,7 +254,7 @@ public final class AuramEngineSmoke {
     }
 
     private static void checkInspection(AuramEngine engine, int x, int z, String region, String profile) {
-        require("auram v3".equals(engine.dimensionLabel()), "wrong loaded dimension");
+        require("auram v4".equals(engine.dimensionLabel()), "wrong loaded dimension");
         long before = engine.column(x, z);
         var sample = engine.inspect(x, z);
         require(sample != null && profile.equals(sample.profile()), "wrong surface profile: " + sample);
@@ -224,6 +266,12 @@ public final class AuramEngineSmoke {
 
     private static long checkChunk(AuramEngine engine, int cx, int cz, int height, boolean queryFirst) {
         var registry = IrisPlatforms.get().registries();
+        int ceiling = switch (engine.dimensionLabel()) {
+            case "auram v2" -> -64; // No openings.
+            case "auram v3" -> -16;
+            case "auram v4" -> 28;
+            default -> throw new AssertionError("unexpected pack version");
+        };
         long hash = 1;
         int low = Integer.MAX_VALUE;
         int high = Integer.MIN_VALUE;
@@ -244,7 +292,7 @@ public final class AuramEngineSmoke {
                     var state = registry.decodeBlockState(terrain.block(x, y, z));
                     boolean opening = mask.contains(x, y, z);
                     if (opening) {
-                        require(y >= -52 && y <= -16 && y < before[index], "unsealed or out-of-band cave");
+                        require(y >= -52 && y <= ceiling && y < before[index], "unsealed or out-of-band cave");
                         highestOpening = y;
                     }
                     String expected = opening ? "minecraft:cave_air" : y <= before[index] ? "minecraft:stone"

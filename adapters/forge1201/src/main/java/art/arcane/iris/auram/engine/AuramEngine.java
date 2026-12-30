@@ -28,6 +28,7 @@ public final class AuramEngine implements AutoCloseable {
     private final int height;
     private final RiverField rivers;
     private CampPlanner camps;
+    private RelicPlanner relics;
     private boolean closed;
 
     private AuramEngine(ForgePlatform platform, IrisEngine engine, long seed, int minY, int height) {
@@ -183,10 +184,27 @@ public final class AuramEngine implements AutoCloseable {
         }
     }
 
+    public Optional<CampPlanner.Plan> planRelic(RelicPlanner.Kind kind, int x, int z, long layoutSeed,
+                                                LongBinaryOperator columns, CampPlanner.Habitat habitat) {
+        lifecycle.readLock().lock();
+        try {
+            // The installed pack survives upgrades. Earlier saves lack the relic definitions.
+            if (!available() || engine.getDimension().getVersion() != 4) return Optional.empty();
+            return relicPlanner().plan(kind, x, z, layoutSeed, columns, habitat);
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
     // Serialize first construction only. The plan can call back into terrain and biome sampling.
     private synchronized CampPlanner campPlanner() {
         if (camps == null) camps = new CampPlanner(engine);
         return camps;
+    }
+
+    private synchronized RelicPlanner relicPlanner() {
+        if (relics == null) relics = new RelicPlanner(engine);
+        return relics;
     }
 
     public int groundY(int blockX, int blockZ) {
@@ -282,6 +300,7 @@ public final class AuramEngine implements AutoCloseable {
                 engine.close();
                 closed = true;
                 camps = null;
+                relics = null;
                 platform.close();
             }
         } finally {

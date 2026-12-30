@@ -2,6 +2,7 @@ package art.arcane.iris.auram.generator;
 
 import art.arcane.iris.auram.engine.AuramEngine;
 import art.arcane.iris.auram.engine.CampPlanner;
+import art.arcane.iris.auram.engine.RelicPlanner;
 import art.arcane.iris.auram.engine.TerrainColumn;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
@@ -17,12 +18,14 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntBinaryOperator;
 import java.util.function.LongBinaryOperator;
 import java.util.function.LongFunction;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.RegistryOps;
@@ -32,6 +35,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
@@ -59,28 +64,27 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
     public static final Codec<IrisChunkGenerator> IRIS_CODEC = RecordCodecBuilder.create(instance -> instance.group(
             DIMENSION.fieldOf("dimension").forGetter(generator -> "auram"),
             Codec.INT.optionalFieldOf("habitat_version", 0)
-                    .flatXmap(version -> version == 0 || version == 1 ? DataResult.success(version)
+                    .flatXmap(version -> version >= 0 && version <= IrisBiomeSource.Habitats.LATEST_VERSION
+                            ? DataResult.success(version)
                             : DataResult.error(() -> "Unsupported Iris habitat version: " + version), DataResult::success)
-                    .forGetter(generator -> generator.habitats == null ? 0 : 1),
+                    .forGetter(IrisChunkGenerator::selectedHabitatVersion),
             RegistryOps.retrieveGetter(Registries.BIOME),
             RegistryOps.retrieveElement(MultiNoiseBiomeSourceParameterLists.OVERWORLD),
             RegistryOps.retrieveElement(NoiseGeneratorSettings.OVERWORLD)
     ).apply(instance, (key, version, biomes, parameters, settings) ->
             new IrisChunkGenerator(MultiNoiseBiomeSource.createFromPreset(parameters), settings,
-                    version == 1 ? IrisBiomeSource.Habitats.resolve(biomes) : null, false)));
+                    version == 0 ? null : IrisBiomeSource.Habitats.resolve(biomes, version), false)));
 
     private static final int VEIN_MIN_Y = -60;
     private static final int VEIN_MAX_Y = 50;
-
-    // Inclusive local Y bounds of the bundled sealed-tunnels profile.
-    private static final int CAVE_MIN = 12;
-    private static final int CAVE_MAX = 48;
 
     // Only the selected Overworld is baked. Keep its decoded references separate from the runtime wrapper.
     private final IrisBiomeSource.Habitats habitats;
     private final boolean baked;
     private volatile boolean closed;
     private IrisBiomeSource runtimeSource;
+    private IrisOreProjection ores;
+    private Function<Holder<Biome>, BiomeGenerationSettings> originalSettings;
 
     // Drain all terrain queries before releasing the engine and its caches.
     private final ReentrantReadWriteLock queries = new ReentrantReadWriteLock();
@@ -107,8 +111,21 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
         return new IrisChunkGenerator(base.getBiomeSource(), base.generatorSettings(), habitats, true);
     }
 
+    // Preserve the selected roster when encoding a preset, even before the Overworld is baked.
+    private int selectedHabitatVersion() {
+        return habitats == null ? 0 : habitats.version();
+    }
+
+    public int irisHabitatVersion() {
+        return baked && !closed ? selectedHabitatVersion() : 0;
+    }
+
     public boolean irisHabitatsEnabled() {
-        return baked && habitats != null && !closed;
+        return irisHabitatVersion() != 0;
+    }
+
+    synchronized void prepareOres(RegistryAccess registries) {
+        if (irisHabitatVersion() == 2 && runtimeSource == null) ores = IrisOreProjection.from(registries);
     }
 
     // AuramTerrain installs this result at createState, after startup modifiers replace the source.
@@ -119,6 +136,12 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
             return getBiomeSource();
         }
         if (runtimeSource == null) {
+            if (ores != null) {
+                // Decoration reads this field directly. BiomeFilter and Terrain's sorter read it via the getter.
+                originalSettings = generationSettingsGetter;
+                generationSettingsGetter = ores.wrap(getBiomeSource().possibleBiomes(), habitats, originalSettings);
+                ores = null;
+            }
             runtimeSource = new IrisBiomeSource(getBiomeSource(), habitats, terrain::habitat);
         }
         return runtimeSource;
@@ -126,6 +149,12 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
 
     public Optional<CampPlanner.Plan> planCamp(int x, int z, long layoutSeed, CampPlanner.Habitat habitat) {
         return irisHabitatsEnabled() ? terrain.planCamp(x, z, layoutSeed, this, habitat) : Optional.empty();
+    }
+
+    public Optional<CampPlanner.Plan> planRelic(RelicPlanner.Kind kind, int x, int z, long layoutSeed,
+                                                CampPlanner.Habitat habitat) {
+        if (irisHabitatVersion() != 2) return Optional.empty();
+        return terrain.planRelic(kind, x, z, layoutSeed, this, habitat);
     }
 
     // The paired AuramTerrain bake hook installs this on the new live instance only.
@@ -168,6 +197,11 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
         try {
             synchronized (this) {
                 closed = true;
+                ores = null;
+                if (originalSettings != null) {
+                    generationSettingsGetter = originalSettings;
+                    originalSettings = null;
+                }
                 if (runtimeSource != null) {
                     runtimeSource.close();
                     runtimeSource = null;
@@ -210,8 +244,7 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
             int firstFree = firstFreeY(sample, type, level);
             int y = firstFree - 1;
             // Only a clipped ceiling below the sealed roof can expose an opening.
-            if (firstFree == level.getMinBuildHeight() || y >= TerrainColumn.groundY(sample)
-                    || y < getMinY() + CAVE_MIN || y > getMinY() + CAVE_MAX) {
+            if (firstFree == level.getMinBuildHeight() || y >= TerrainColumn.groundY(sample)) {
                 return firstFree;
             }
 
@@ -267,12 +300,11 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
 
         long sample = terrain.column(x, z);
         NoiseColumn result = rawColumn(sample, level, bottom, top);
-        int start = Math.max(bottom, getMinY() + CAVE_MIN);
+        // The saved pack can combine floor-relative noise with shapes at absolute world heights.
         int stoneEnd = Math.min(top, TerrainColumn.groundY(sample) + 1);
-        int end = Math.min(stoneEnd, getMinY() + CAVE_MAX + 1);
-        if (start < end) {
+        if (bottom < stoneEnd) {
             var mask = terrain.caveMask(x >> 4, z >> 4);
-            for (int y = start; y < end; y++) {
+            for (int y = bottom; y < stoneEnd; y++) {
                 if (mask.contains(x & 15, y, z & 15)) {
                     result.setBlock(y, Blocks.CAVE_AIR.defaultBlockState());
                 }

@@ -59,8 +59,8 @@ AuramIris 5.2.2. The archive above corresponds to upstream commit
   pack also includes Terralith 2.5.4 by Stardust Labs, distributed
   separately under the Stardust Labs License.
   https://modrinth.com/datapack/terralith
-* The habitat atlas contains 66 surface shapes baked from seven procedural
-  families, including field oaks, rocks, upright and leaning wisterias,
+* The 5.2.2 atlas contained 66 shapes from seven procedural families,
+  including field oaks, rocks, upright and leaning wisterias,
   chalk needles and outcrops. The conversion omits buried cells and trims
   unsupported leaves. See adapters/forge1201/tools/objects/README.md and
   sources.json in that directory in the AuramIris source companion.
@@ -72,6 +72,63 @@ AuramIris 5.2.2. The archive above corresponds to upstream commit
   Minecraft 1.20.1 chain block. The tools list omits 15 unavailable items.
   The Forge loot tables translate rarity to weights and use the original
   durability ranges as fractions remaining. Minecraft rounds damage down.
+
+AuramIris 5.2.3 candidate
+------------------------
+On 2026-12-29 AuramMods adapted more data from the same public domain
+IrisDimensions Overworld 4024 archive for the Forge 47 adapter. The
+dedication in IrisDimensions-license.md covers the upstream data.
+The Iris code and the other components keep their respective licenses.
+
+Each new habitat takes its climate and colors from a variant under
+biomes/ in Overworld 4024. Each entry lists the source file, variant ID
+and Minecraft 1.20.1 host for spawns, carvers and features.
+
+* Umbrella Savanna uses savanna/savanna.json, savanna_savanna, savanna.
+* Skyreach Pines uses estranged/skyreach-pines.json,
+  estranged_skyreach_pines, grove.
+* Cambian Drift uses swamp/cambian-drift.json, swamp_cambian_drift,
+  dark_forest.
+* Tropical Plains uses tropical/plains.json, tropical_plains, jungle.
+* Mesa Hoodoos uses mesa/mesa.json, mesa_mesa, badlands.
+* Autumn Tundra uses tundra/autumn.json, tundra_autumn_orange, taiga.
+
+The adapter uses the selected colors, precipitation, temperature and
+downfall. Cambian Drift omits the extra dark forest grass tint. Skyreach
+Pines uses the donor's rainy climate. Iris surface features replace the
+tree or vegetation entry in five of these habitats. Mesa Hoodoos adds
+rock formations and retains the vanilla badlands gold placements.
+
+The atlas adds 103 surface shapes in 12 families to the original 66,
+for a total of 169 shapes in 19 families.
+New shapes include umbrella thorns, pines, highland needles, drift masts,
+mango trees, jungle stones, hoodoos, window arches and larches. The
+conversion retains surface geometry and quarter turns. It skips buried
+roots and surface decorations, trims four more unsupported leaves and
+omits eleven mast variants with unsupported or oversized geometry.
+Orange terracotta replaces 220 falling red sand cells. Biome-tinted
+jungle leaves replace 2,468 unavailable orange and yellow poplar leaves.
+See tools/objects/sources.json and stats.csv under adapters/forge1201
+in the source companion for the recipe hashes and retained variants.
+
+Pack version 4 keeps the sealed tunnels and adds the Overworld 4024
+profile caves/shapes/stone/high-passes.json. AuramMods changed its
+absolute Y range from -166 through 71 to -52 through 28, raised surface
+clearance from 14 to 20 and disabled surface openings, fluid and lava.
+The seed, priority, fades, tunnel and cavern settings are unchanged.
+
+The new sites use generated/ruin/old-burrow and
+generated/stone-circle/plains-stone-circle from the archive's structures/
+directory. Minecraft structure sets control placement. The adapter
+uses Iris layouts, nine recipes, five drawing snippets, five themes and
+two loot sources. The burrow uses minecraft:grass for minecraft:short_grass
+on 1.20.1. Five unsupported buildings/undead markers were removed while
+retaining decorative bone blocks and weathering. The circle retains
+minecraft:archaeology/trail_ruins_common for suspicious gravel.
+The Forge chest tables for buildings/ruin and sites/temple use weighted
+rolls derived from Iris rarity and preserve the amount ranges. The iron
+sword uses the original remaining durability range. The choice sequence
+can differ from Iris's internal loot generator.
 
 Other bundled components
 ------------------------

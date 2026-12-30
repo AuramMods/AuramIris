@@ -1,6 +1,8 @@
 {
   "replace": false,
   "values": [
-    "irisworldgen:temperate_plains"
+    "irisworldgen:temperate_plains",
+    "irisworldgen:umbrella_savanna",
+    "irisworldgen:autumn_tundra"
   ]
 }

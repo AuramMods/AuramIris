@@ -3,36 +3,62 @@ package art.arcane.iris.auram.objects;
 import art.arcane.iris.auram.objects.ObjectAtlas.Family;
 import art.arcane.iris.auram.objects.ObjectAtlas.Shape;
 import art.arcane.iris.generation.procedural.part.PartNoise;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.biome.Biome;
 
 /** Independent 4024 recipe rolls. More draws for sparse, small patches, capped at one success. */
 enum ObjectSchedule {
-    PLAINS("temperate_plains", 3, new Recipe(Family.FIELD_OAK, .035, 1),
+    PLAINS(3, 0, Mode.COMPETING, new Recipe(Family.FIELD_OAK, .035, 1),
             new Recipe(Family.BOULDER_NEST, .03, 1), new Recipe(Family.BARE_ROCK, .03, 1)),
-    OSAKA("osaka_violet_forest", 1, new Recipe(Family.WISTERIA, .95, 2),
+    OSAKA(1, 4, Mode.COMPETING, new Recipe(Family.WISTERIA, .95, 2),
             new Recipe(Family.LEANING_WISTERIA, .50, 2)),
-    PEAKS("calcite_peaks", 8, new Recipe(Family.CHALK_NEEDLES, .02, 1),
-            new Recipe(Family.CHALK_OUTCROP, .04, 1));
+    PEAKS(8, 0, Mode.LOCAL_SHELF, new Recipe(Family.CHALK_NEEDLES, .02, 1),
+            new Recipe(Family.CHALK_OUTCROP, .04, 1)),
+    UMBRELLA_SAVANNA(2, 4, Mode.COMPETING, new Recipe(Family.UMBRELLA_THORN, .11, 1),
+            new Recipe(Family.YOUNG_UMBRELLA_THORN, .15, 1)),
+    SKYREACH_PINES(1, 4, Mode.COMPETING, new Recipe(Family.SKYREACH_PINE, .60, 2),
+            new Recipe(Family.HIGHLAND_NEEDLES, .03, 1)),
+    CAMBIAN_DRIFT(1, 4, Mode.COMPETING, new Recipe(Family.DRIFT_MAST, .65, 2),
+            new Recipe(Family.SNAPPED_DRIFT_MAST, .12, 1)),
+    TROPICAL_PLAINS(1, 4, Mode.COMPETING, new Recipe(Family.MANGO_TREE, .60, 1),
+            new Recipe(Family.JUNGLE_STONES, .10, 1)),
+    MESA_HOODOOS(8, 4, Mode.COMPETING, new Recipe(Family.HOODOOS, .05, 1),
+            new Recipe(Family.WINDOW_ARCH, .012, 1)),
+    AUTUMN_TUNDRA(1, 4, Mode.COMPETING, new Recipe(Family.GOLDEN_LARCH, .75, 1),
+            new Recipe(Family.YOUNG_LARCH, .50, 1));
 
-    final ResourceKey<Biome> biome;
+    private enum Mode { COMPETING, LOCAL_SHELF }
+
     private final int draws;
+    private final int margin;
+    private final Mode mode;
     private final Recipe[] recipes;
 
-    ObjectSchedule(String path, int draws, Recipe... recipes) {
-        biome = ResourceKey.create(Registries.BIOME, ResourceLocation.tryBuild("irisworldgen", path));
+    ObjectSchedule(int draws, int margin, Mode mode, Recipe... recipes) {
         this.draws = draws;
+        this.margin = margin;
+        this.mode = mode;
         this.recipes = recipes;
+    }
+
+    static ObjectSchedule forHabitat(Habitat habitat) {
+        return switch (habitat) {
+            case TEMPERATE_PLAINS -> PLAINS;
+            case OSAKA_VIOLET_FOREST -> OSAKA;
+            case CALCITE_PEAKS -> PEAKS;
+            case UMBRELLA_SAVANNA -> UMBRELLA_SAVANNA;
+            case SKYREACH_PINES -> SKYREACH_PINES;
+            case CAMBIAN_DRIFT -> CAMBIAN_DRIFT;
+            case TROPICAL_PLAINS -> TROPICAL_PLAINS;
+            case MESA_HOODOOS -> MESA_HOODOOS;
+            case AUTUMN_TUNDRA -> AUTUMN_TUNDRA;
+        };
     }
 
     boolean place(long seed, ChunkPos center, ObjectFit.Site site) {
         Candidate pick = candidate(seed, center.x, center.z);
         if (pick == null) return false;
-        if (this == PEAKS) {
-            // Only rock anchors inside this chunk. Look for a shelf before committing to a slope.
+        if (mode == Mode.LOCAL_SHELF) {
+            // Every rotation in this mode must fit inside its owner. Wider arches compete across chunks.
             Shape s = pick.shape;
             for (int attempt = 0; attempt < 6; attempt++) {
                 int x = center.getMinBlockX() - s.minX() + pick.index(2 * attempt, 16 - s.maxX() + s.minX());
@@ -67,7 +93,6 @@ enum ObjectSchedule {
                     if (best != null && priority >= best.priority) continue;
                     int variant = (int) (PartNoise.hash(cx, start + 1, cz, salt) * family.variants());
                     int turns = (int) (PartNoise.hash(cx, start + 2, cz, salt) * 4);
-                    int margin = this == OSAKA ? 4 : 0;
                     int x = cx * 16 + margin + (int) (PartNoise.hash(cx, start + 3, cz, salt) * (16 - margin * 2));
                     int z = cz * 16 + margin + (int) (PartNoise.hash(cx, start + 4, cz, salt) * (16 - margin * 2));
                     best = new Candidate(ObjectAtlas.shape(family, variant, turns), x, z, priority);

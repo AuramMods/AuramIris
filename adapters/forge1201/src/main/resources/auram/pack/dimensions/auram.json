@@ -1,6 +1,6 @@
 {
   "name": "Auram",
-  "version": 3,
+  "version": 4,
   "mode": {"type": "OVERWORLD"},
   "dimensionHeight": {"min": -64, "max": 320},
   "logicalHeight": 384,
@@ -12,7 +12,7 @@
   "fluidPalette": {"palette": [{"block": "minecraft:water"}]},
   "carvingEnabled": true,
   "caveLavaHeight": 0,
-  "caves": ["noise/shared/shallow/sealed-tunnels"],
+  "caves": ["noise/shared/shallow/sealed-tunnels", "shapes/stone/high-passes"],
   "decorate": false,
   "postProcessing": false,
   "importedFeatures": {"enabled": false, "mods": false},

@@ -2,5 +2,11 @@
   "generator.irisworldgen.auram": "Auram Iris",
   "biome.irisworldgen.temperate_plains": "Temperate Plains",
   "biome.irisworldgen.osaka_violet_forest": "Osaka Violet Forest",
-  "biome.irisworldgen.calcite_peaks": "Calcite Peaks"
+  "biome.irisworldgen.calcite_peaks": "Calcite Peaks",
+  "biome.irisworldgen.umbrella_savanna": "Umbrella Savanna",
+  "biome.irisworldgen.skyreach_pines": "Skyreach Pines",
+  "biome.irisworldgen.cambian_drift": "Cambian Drift",
+  "biome.irisworldgen.tropical_plains": "Tropical Plains",
+  "biome.irisworldgen.mesa_hoodoos": "Mesa Hoodoos",
+  "biome.irisworldgen.autumn_tundra": "Autumn Tundra"
 }
