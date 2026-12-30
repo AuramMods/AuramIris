@@ -3,6 +3,7 @@ package art.arcane.iris.generation.hydrology.plan;
 import art.arcane.iris.testsupport.TestBudgets;
 import art.arcane.iris.generation.hydrology.config.IrisHydrology;
 import art.arcane.iris.generation.memory.MemoryBudget;
+import art.arcane.iris.generation.runtime.PreviewWork;
 import art.arcane.iris.generation.hydrology.grid.HeightLattice;
 import art.arcane.iris.generation.hydrology.water.HydrologyTier;
 import art.arcane.iris.generation.hydrology.water.PondPlanner;
@@ -50,6 +51,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -765,6 +767,16 @@ public class HydrologyPlanCacheTest {
 
     @Test(timeout = 180_000L)
     public void demandsRacingAnEpochCancelRetryPastWithdrawnWindows() throws Exception {
+        raceEpochCancellation(null, 128);
+    }
+
+    @Test(timeout = 180_000L)
+    public void leasedDemandsRacingAnEpochCancelRetryPastWithdrawnWindows() throws Exception {
+        // Use the package-private constructor and real lifecycle. Keep each race near the 64-slot bound.
+        raceEpochCancellation(spy(PreviewWork.class), 8);
+    }
+
+    private void raceEpochCancellation(PreviewWork preview, int side) throws Exception {
         FakePlanners planners = new FakePlanners(unpersisted());
         ExecutorService pool = pool(1);
         CountDownLatch blocker = new CountDownLatch(1);
@@ -775,39 +787,48 @@ public class HydrologyPlanCacheTest {
                 Thread.currentThread().interrupt();
             }
         });
-        HydrologyPlanCache cache = cache(planners, pool, () -> false);
-        int chunks = WindowKey.SIZE >> 4;
-        int side = 128;
+        HydrologyPlanCache cache = new HydrologyPlanCache(planners.settings, planners::region, planners::window,
+                pool, () -> false, TestBudgets.unbounded(), preview);
+        caches.add(cache);
         ExecutorService demander = pool(1);
         for (int round = 0; round < 8; round++) {
-            int originX = round * 4 * side;
-            Object epoch = new Object();
-            cache.prepareWindowsAround(originX * chunks, 0, (originX + side) * chunks - 1, side * chunks - 1, 0, epoch);
-            List<WindowKey> keys = new ArrayList<>(side * side);
-            for (int wz = 0; wz < side; wz++) {
-                for (int wx = originX; wx < originX + side; wx++) {
-                    keys.add(new WindowKey(wx, wz));
+            try (var lease = cache.previewLease()) {
+                assertEquals(preview != null, lease != null);
+                raceEpochCancellation(cache, demander, side, round);
+            }
+        }
+    }
+
+    private static void raceEpochCancellation(HydrologyPlanCache cache, ExecutorService demander, int side, int round)
+            throws Exception {
+        int chunks = WindowKey.SIZE >> 4;
+        int originX = round * 4 * side;
+        Object epoch = new Object();
+        cache.prepareWindowsAround(originX * chunks, 0, (originX + side) * chunks - 1, side * chunks - 1, 0, epoch);
+        List<WindowKey> keys = new ArrayList<>(side * side);
+        for (int wz = 0; wz < side; wz++) {
+            for (int wx = originX; wx < originX + side; wx++) {
+                keys.add(new WindowKey(wx, wz));
+            }
+        }
+        Collections.shuffle(keys, new Random(round));
+        CountDownLatch started = new CountDownLatch(1);
+        List<CompletableFuture<IndexedWindow>> demanded = Collections.synchronizedList(new ArrayList<>());
+        Future<?> demanding = demander.submit(() -> {
+            for (WindowKey key : keys) {
+                demanded.add(cache.demandWindow(key));
+                if (demanded.size() == side) {
+                    started.countDown();
                 }
             }
-            Collections.shuffle(keys, new Random(round));
-            CountDownLatch started = new CountDownLatch(1);
-            List<CompletableFuture<IndexedWindow>> demanded = Collections.synchronizedList(new ArrayList<>());
-            Future<?> demanding = demander.submit(() -> {
-                for (WindowKey key : keys) {
-                    demanded.add(cache.demandWindow(key));
-                    if (demanded.size() == side) {
-                        started.countDown();
-                    }
-                }
-            });
-            assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
-            cache.cancel(epoch);
-            demanding.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            assertEquals(keys.size(), demanded.size());
-            for (int index = 0; index < demanded.size(); index++) {
-                assertFalse("demand " + index + " of round " + round + " joined a withdrawn window",
-                        demanded.get(index).isCompletedExceptionally());
-            }
+        });
+        assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        cache.cancel(epoch);
+        demanding.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        assertEquals(keys.size(), demanded.size());
+        for (int index = 0; index < demanded.size(); index++) {
+            assertFalse("demand " + index + " of round " + round + " joined a withdrawn window",
+                    demanded.get(index).isCompletedExceptionally());
         }
     }
 

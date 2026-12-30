@@ -51,6 +51,7 @@ public final class HydrologyPlanCache {
     public static final String WINDOW = "window";
     private static final long DEMAND = Long.MIN_VALUE;
     private static final int SPECULATIVE_SHIFT = 24;
+    private static final int MAX_PREVIEW_LEASE_SLOTS = 64;
     private static final long MAX_PREPARED_WINDOWS = 1L << SPECULATIVE_SHIFT;
 
     private final Function<RegionKey, RegionPlan> regionPlanner;
@@ -74,6 +75,9 @@ public final class HydrologyPlanCache {
     private final Shelf<WindowKey, IndexedWindow> windows = new Shelf<>("Hydrology window plans", IndexedWindow::retainedBytes, this::startWindow);
     private final MemoryBudget budget;
     private final Map<Object, Set<Slot<?, ?>>> epochSlots = new HashMap<>();
+    // Guarded by lock. Workers share the same two shelves and one cap across overlapping generations.
+    private final Set<Slot<?, ?>> retained;
+    private volatile int previewLeases;
     private int runningSpeculative;
     private volatile boolean closed;
 
@@ -92,6 +96,7 @@ public final class HydrologyPlanCache {
                               BiFunction<WindowKey, List<RegionPlan>, WindowPlan> windowPlanner, ExecutorService pool, BooleanSupplier mainThread,
                               MemoryBudget budget, PreviewWork previewWork) {
         this.previewWork = previewWork;
+        this.retained = previewWork == null ? null : new HashSet<>();
         this.regionPlanner = Objects.requireNonNull(regionPlanner, "regionPlanner");
         this.windowPlanner = Objects.requireNonNull(windowPlanner, "windowPlanner");
         this.persist = Objects.requireNonNull(settings, "settings").persist();
@@ -111,6 +116,40 @@ public final class HydrologyPlanCache {
 
     public PreviewWork previewWork() {
         return previewWork;
+    }
+
+    /** Keep demanded plans on their ordinary shelves until the last preview generation exits. */
+    public PreviewLease previewLease() {
+        synchronized (lock) {
+            if (previewWork == null || closed || previewStopped()) {
+                return null;
+            }
+            previewLeases++;
+            return new PreviewLease();
+        }
+    }
+
+    public final class PreviewLease implements AutoCloseable {
+        private boolean released;
+
+        private PreviewLease() {
+        }
+
+        @Override
+        public void close() {
+            synchronized (lock) {
+                if (released || closed) {
+                    return;
+                }
+                released = true;
+                if (--previewLeases != 0) {
+                    return;
+                }
+                retained.clear();
+            }
+            windows.evict();
+            regions.evict();
+        }
     }
 
     private boolean previewStopped() {
@@ -304,6 +343,10 @@ public final class HydrologyPlanCache {
                 return;
             }
             closed = true;
+            if (retained != null) {
+                previewLeases = 0;
+                retained.clear();
+            }
             dropped = new ArrayList<>(queue);
             queue.clear();
         }
@@ -338,7 +381,20 @@ public final class HydrologyPlanCache {
         return slot -> attachLocked(slot, priority, Interest.HELD);
     }
 
+    private void retainLocked(Slot<?, ?> slot) {
+        if (retained.size() < MAX_PREVIEW_LEASE_SLOTS && slot.shelf.slots.get(slot.key) == slot) {
+            retained.add(slot);
+        }
+    }
+
     private void attachLocked(Slot<?, ?> slot, long priority, Interest interest) {
+        // Only a blocking demand can pin a plan. Include dependencies of a promoted prefetch before dispatch.
+        if (retained != null && previewLeases > 0 && priority < 0 && interest.held() && !previewStopped()) {
+            retainLocked(slot);
+            for (Slot<RegionKey, RegionPlan> need : slot.needs) {
+                retainLocked(need);
+            }
+        }
         promoteLocked(slot, priority);
         interestLocked(slot, interest);
     }
@@ -787,10 +843,23 @@ public final class HydrologyPlanCache {
             return Optional.of(slot.future.join());
         }
 
+        private boolean attachReady(Slot<K, V> slot, Consumer<Slot<K, V>> attach) {
+            // Outside a generation a finished plan needs no promotion or retention.
+            if (retained == null || previewLeases == 0) {
+                return true;
+            }
+            synchronized (lock) {
+                if (slots.get(slot.key) != slot) {
+                    return false;
+                }
+                attach.accept(slot);
+                return true;
+            }
+        }
+
         private Slot<K, V> obtain(K key, boolean preview, Consumer<Slot<K, V>> attach) {
-            // A finished plan has no job left to promote and can not be withdrawn, so it needs no lock.
             Slot<K, V> finished = slots.get(key);
-            if (finished != null && finished.ready()) {
+            if (finished != null && finished.ready() && attachReady(finished, attach)) {
                 if (!preview) {
                     finished.touch();
                 }
@@ -812,7 +881,7 @@ public final class HydrologyPlanCache {
                     return fresh;
                 }
                 synchronized (lock) {
-                    if (!existing.withdrawn) {
+                    if (!existing.withdrawn && (previewWork == null || slots.get(key) == existing)) {
                         if (!preview) {
                             existing.touch();
                         }
@@ -826,7 +895,17 @@ public final class HydrologyPlanCache {
             }
         }
 
-        private synchronized void evict() {
+        private void evict() {
+            // On preview caches, make the pin check and removal atomic with demand attachment.
+            synchronized (previewWork == null ? this : lock) {
+                evictLocked();
+            }
+        }
+
+        private void evictLocked() {
+            if (previewStopped()) {
+                retained.clear();
+            }
             List<Aged<K, V>> ready = new ArrayList<>();
             long total = 0L;
             for (Slot<K, V> slot : slots.values()) {
@@ -841,6 +920,9 @@ public final class HydrologyPlanCache {
             ready.sort(Comparator.comparingLong(Aged::used));
             for (int index = 0; index < ready.size() && total > limitBytes; index++) {
                 Slot<K, V> slot = ready.get(index).slot();
+                if (retained != null && retained.contains(slot)) {
+                    continue;
+                }
                 if (slots.remove(slot.key, slot)) {
                     evictions.incrementAndGet();
                     total -= slot.weight;
@@ -886,6 +968,9 @@ public final class HydrologyPlanCache {
         private void withdrawLocked() {
             withdrawn = true;
             shelf.slots.remove(key, this);
+            if (retained != null) {
+                retained.remove(this);
+            }
         }
 
         private boolean ready() {
@@ -912,6 +997,11 @@ public final class HydrologyPlanCache {
         private void fail(Throwable failure) {
             release();
             shelf.slots.remove(key, this);
+            if (retained != null) {
+                synchronized (lock) {
+                    retained.remove(this);
+                }
+            }
             future.completeExceptionally(unwrap(failure));
         }
 

@@ -253,6 +253,11 @@ public final class HydrologyRuntime {
         return cache == null ? 0L : cache.readyRevision() + rasterRevision.get();
     }
 
+    /** Retain demanded plans during generation without switching this thread to provisional map sampling. */
+    public HydrologyPlanCache.PreviewLease generationLease() {
+        return cache == null ? null : cache.previewLease();
+    }
+
     public PreviewScope preview() {
         return new PreviewScope(cache == null ? null : last.get());
     }

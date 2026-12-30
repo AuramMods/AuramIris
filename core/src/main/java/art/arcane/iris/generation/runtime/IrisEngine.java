@@ -57,6 +57,7 @@ import art.arcane.iris.generation.concurrent.GenerationCores;
 import art.arcane.iris.generation.context.ChunkContext;
 import art.arcane.iris.generation.context.GenerationStoppedException;
 import art.arcane.iris.generation.context.IrisContext;
+import art.arcane.iris.generation.hydrology.plan.HydrologyPlanCache;
 import art.arcane.iris.generation.chunk.ColumnExtentListeningHunk;
 import art.arcane.volmlib.util.documentation.BlockCoordinates;
 import art.arcane.volmlib.util.documentation.ChunkCoordinates;
@@ -1749,7 +1750,9 @@ public class IrisEngine implements Engine {
              GenerationHistoryRuntimeRouter.CoordinateScope historyScope =
                      openGenerationHistoryCoordinateScope(x, z);
              GenerationSessionLease lease = acquireGenerationLease("chunk_generate");
-             IrisContext.Scope generationScope = IrisContext.open(this, lease.sessionId(), null)) {
+             IrisContext.Scope generationScope = IrisContext.open(this, lease.sessionId(), null);
+             HydrologyPlanCache.PreviewLease waterLease = previewWork == null ? null
+                     : getComplex().getHydrologyRuntime().generationLease()) {
             if (previewWork != null) previewWork.check();
             T result = work.generate(lease.sessionId());
             if (previewWork != null) previewWork.check();
