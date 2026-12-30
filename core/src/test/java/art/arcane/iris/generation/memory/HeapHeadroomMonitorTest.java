@@ -259,7 +259,7 @@ public class HeapHeadroomMonitorTest {
             assertFalse(young(monitor, 2_000L + index * 100L, 2_100L + index * 100L).cycleEnded());
         }
         assertTrue(young(monitor, 2_700L, 2_800L).cycleEnded());
-        assertEquals(700L * MIB, monitor.promotedPerCycleBytes());
+        assertEquals((700L * MIB + 800L * MIB) / 2L, monitor.promotedPerCycleBytes());
     }
 
     @Test
