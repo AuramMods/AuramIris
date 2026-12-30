@@ -33,6 +33,7 @@ final class NaturalColumns implements AutoCloseable {
     private static final BlockState OPEN = Blocks.CAVE_AIR.defaultBlockState();
     private final IrisEngine engine;
     private final IrisEngine.GenerationRuntimeBinding runtime;
+    private final boolean detached;
     private final Cache<Long, BlockState[]> columns = CacheBuilder.newBuilder().maximumSize(1024).build();
     // Split the per-runtime 16 MiB budget between raw neighbors and completed centers.
     private static final long CAVE_CACHE_BYTES = 8L << 20;
@@ -53,8 +54,8 @@ final class NaturalColumns implements AutoCloseable {
     NaturalColumns(IrisEngine engine) {
         this.engine = engine;
         var water = engine.getComplex().getHydrologyRuntime();
-        runtime = !engine.isPreview() && water.enabled() && water.settings().persist()
-                ? queryRuntime(engine) : engine.getActiveGenerationRuntimeBinding();
+        detached = !engine.isPreview() && water.enabled() && water.settings().persist();
+        runtime = detached ? queryRuntime(engine) : engine.getActiveGenerationRuntimeBinding();
     }
 
     // Publishing a runtime attaches a writable hydrology store. Build a separate, never
@@ -104,7 +105,9 @@ final class NaturalColumns implements AutoCloseable {
     private BlockState[] sample(int x, int z, long key) {
         try (var lease = engine.acquireGenerationLease("auram_base_column");
              var binding = engine.openGenerationRuntimeScope(runtime);
-             var scope = IrisContext.open(engine, lease.sessionId(), null)) {
+             var scope = IrisContext.open(engine, lease.sessionId(), null);
+             // Resolve water only after installing the private binding on the sampling worker.
+             var plans = detached ? engine.getComplex().getHydrologyRuntime().detachedColumnLease() : null) {
             var complex = engine.getComplex();
             // The transformed and imported-land samplers can ask for entire finished chunks.
             // Stack metadata alone cannot supply the other dimension's blocks.

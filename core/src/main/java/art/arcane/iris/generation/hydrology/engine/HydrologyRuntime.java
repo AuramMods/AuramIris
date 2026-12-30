@@ -258,6 +258,11 @@ public final class HydrologyRuntime {
         return cache == null ? null : cache.previewLease();
     }
 
+    /** Group the demands of one base column on its unpublished runtime, including adjacent carves. */
+    public HydrologyPlanCache.PreviewLease detachedColumnLease() {
+        return cache == null ? null : cache.detachedColumnLease();
+    }
+
     public PreviewScope preview() {
         return new PreviewScope(cache == null ? null : last.get());
     }

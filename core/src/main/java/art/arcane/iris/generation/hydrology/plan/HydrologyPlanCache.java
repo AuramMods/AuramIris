@@ -51,7 +51,7 @@ public final class HydrologyPlanCache {
     public static final String WINDOW = "window";
     private static final long DEMAND = Long.MIN_VALUE;
     private static final int SPECULATIVE_SHIFT = 24;
-    private static final int MAX_PREVIEW_LEASE_SLOTS = 64;
+    private static final int MAX_LEASE_SLOTS = 64;
     private static final long MAX_PREPARED_WINDOWS = 1L << SPECULATIVE_SHIFT;
 
     private final Function<RegionKey, RegionPlan> regionPlanner;
@@ -76,8 +76,8 @@ public final class HydrologyPlanCache {
     private final MemoryBudget budget;
     private final Map<Object, Set<Slot<?, ?>>> epochSlots = new HashMap<>();
     // Guarded by lock. Workers share the same two shelves and one cap across overlapping generations.
-    private final Set<Slot<?, ?>> retained;
-    private volatile int previewLeases;
+    private volatile Set<Slot<?, ?>> retained;
+    private volatile int activeLeases;
     private int runningSpeculative;
     private volatile boolean closed;
 
@@ -124,7 +124,26 @@ public final class HydrologyPlanCache {
             if (previewWork == null || closed || previewStopped()) {
                 return null;
             }
-            previewLeases++;
+            activeLeases++;
+            return new PreviewLease();
+        }
+    }
+
+    /** Only for an unpublished, storeless copy of a persistent pack used for base columns. */
+    public PreviewLease detachedColumnLease() {
+        synchronized (lock) {
+            if (closed || previewWork != null || !persist || store != null) {
+                return null;
+            }
+            if (retained == null) {
+                // Finish any shelf-local evictions before switching both shelves to the cache lock.
+                synchronized (windows) {
+                    synchronized (regions) {
+                        retained = new HashSet<>();
+                    }
+                }
+            }
+            activeLeases++;
             return new PreviewLease();
         }
     }
@@ -142,7 +161,7 @@ public final class HydrologyPlanCache {
                     return;
                 }
                 released = true;
-                if (--previewLeases != 0) {
+                if (--activeLeases != 0) {
                     return;
                 }
                 retained.clear();
@@ -344,7 +363,7 @@ public final class HydrologyPlanCache {
             }
             closed = true;
             if (retained != null) {
-                previewLeases = 0;
+                activeLeases = 0;
                 retained.clear();
             }
             dropped = new ArrayList<>(queue);
@@ -382,14 +401,14 @@ public final class HydrologyPlanCache {
     }
 
     private void retainLocked(Slot<?, ?> slot) {
-        if (retained.size() < MAX_PREVIEW_LEASE_SLOTS && slot.shelf.slots.get(slot.key) == slot) {
+        if (retained.size() < MAX_LEASE_SLOTS && slot.shelf.slots.get(slot.key) == slot) {
             retained.add(slot);
         }
     }
 
     private void attachLocked(Slot<?, ?> slot, long priority, Interest interest) {
         // Only a blocking demand can pin a plan. Include dependencies of a promoted prefetch before dispatch.
-        if (retained != null && previewLeases > 0 && priority < 0 && interest.held() && !previewStopped()) {
+        if (retained != null && activeLeases > 0 && priority < 0 && interest.held() && !previewStopped()) {
             retainLocked(slot);
             for (Slot<RegionKey, RegionPlan> need : slot.needs) {
                 retainLocked(need);
@@ -844,8 +863,8 @@ public final class HydrologyPlanCache {
         }
 
         private boolean attachReady(Slot<K, V> slot, Consumer<Slot<K, V>> attach) {
-            // Outside a generation a finished plan needs no promotion or retention.
-            if (retained == null || previewLeases == 0) {
+            // Outside a lease a finished plan needs no promotion or retention.
+            if (retained == null || activeLeases == 0) {
                 return true;
             }
             synchronized (lock) {
@@ -881,7 +900,7 @@ public final class HydrologyPlanCache {
                     return fresh;
                 }
                 synchronized (lock) {
-                    if (!existing.withdrawn && (previewWork == null || slots.get(key) == existing)) {
+                    if (!existing.withdrawn && (retained == null || slots.get(key) == existing)) {
                         if (!preview) {
                             existing.touch();
                         }
@@ -896,8 +915,17 @@ public final class HydrologyPlanCache {
         }
 
         private void evict() {
-            // On preview caches, make the pin check and removal atomic with demand attachment.
-            synchronized (previewWork == null ? this : lock) {
+            // Recheck under the shelf monitor in case the first column lease just switched locks.
+            if (retained == null) {
+                synchronized (this) {
+                    if (retained == null) {
+                        evictLocked();
+                        return;
+                    }
+                }
+            }
+            // Make the pin check and removal atomic with demand attachment.
+            synchronized (lock) {
                 evictLocked();
             }
         }
