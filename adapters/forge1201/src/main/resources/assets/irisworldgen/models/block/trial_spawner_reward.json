@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "side": "irisworldgen:block/trial_spawner_reward",
+    "top": "irisworldgen:block/trial_spawner_top_reward",
+    "bottom": "irisworldgen:block/hall_base"
+  }
+}

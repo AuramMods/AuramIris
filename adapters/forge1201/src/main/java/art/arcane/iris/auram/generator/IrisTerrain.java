@@ -2,8 +2,11 @@ package art.arcane.iris.auram.generator;
 
 import art.arcane.iris.auram.engine.AuramEngine;
 import art.arcane.iris.auram.engine.CampPlanner;
+import art.arcane.iris.auram.engine.ForgeNativeWorld;
+import art.arcane.iris.auram.engine.OverworldPack;
 import art.arcane.iris.auram.engine.RelicPlanner;
 import art.arcane.iris.generation.mantle.AuramCaveMask;
+import art.arcane.iris.generation.stream.ProvisionalSampling;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.nio.file.Path;
@@ -14,14 +17,20 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.locks.Lock;
+import java.util.function.Function;
 import java.util.function.LongBinaryOperator;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.NoiseColumn;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 
 /** Per-save terrain shared by structure queries and the NOISE step. */
@@ -56,7 +65,7 @@ final class IrisTerrain implements AutoCloseable {
         this.queries = queries;
     }
 
-    synchronized void bind(ServerLevel level) {
+    synchronized void bind(ServerLevel level, IrisChunkGenerator.Selection selection) {
         if (engine != null) {
             throw new IllegalStateException("Iris generator already bound");
         }
@@ -65,9 +74,41 @@ final class IrisTerrain implements AutoCloseable {
         minY = level.getMinBuildHeight();
         height = level.getHeight();
         capacity = Math.max(1, CACHE_LAYERS / height);
-        AuramEngine opened = AuramEngine.open(world, level.getSeed(), minY, height, level.dimensionType().logicalHeight());
+        AuramEngine opened = selection.pack().isPresent() ? openOverworld(level, world, selection.studioFingerprint())
+                : AuramEngine.open(world, level.getSeed(), minY, height, level.dimensionType().logicalHeight());
         columns = new ColumnCache(opened::column);
         engine = opened;
+    }
+
+    private static AuramEngine openOverworld(ServerLevel level, Path world, Optional<String> fingerprint) {
+        Path root = world.resolve("iris");
+        var nativeWorld = new ForgeNativeWorld(level);
+        var pack = fingerprint.isPresent() ? AuramGenerators.requirePin(world, fingerprint.get(), level.getSeed())
+                : OverworldPack.pack(root, level.getSeed());
+        var generator = level.getChunkSource().getGenerator();
+        if (level.getMinBuildHeight() != pack.minY() || level.getHeight() != pack.height()
+                || level.dimensionType().logicalHeight() != pack.logicalHeight()
+                || generator.getMinY() != pack.minY() || generator.getGenDepth() != pack.height()
+                || generator.getSeaLevel() != pack.waterTop() + 1) {
+            throw new IllegalStateException("Iris Overworld requires min Y " + pack.minY() + ", height "
+                    + pack.height() + ", logical height " + pack.logicalHeight() + " and sea level "
+                    + (pack.waterTop() + 1) + ". Live level has min Y " + level.getMinBuildHeight()
+                    + ", height " + level.getHeight() + ", logical height " + level.dimensionType().logicalHeight()
+                    + ", generator min Y " + generator.getMinY() + ", depth " + generator.getGenDepth()
+                    + " and sea level " + generator.getSeaLevel());
+        }
+        return AuramEngine.openPack(root.resolve("runtime").resolve(pack.dimensionKey()), pack, nativeWorld, fingerprint);
+    }
+
+    Holder<Biome> packBiome(int quartX, int quartY, int quartZ, Holder<Biome> nativeWinner,
+                            Function<String, Holder<Biome>> resolve) {
+        queries.lock();
+        try {
+            AuramEngine active = engine;
+            return active == null ? nativeWinner : active.packBiome(quartX, quartY, quartZ, nativeWinner, resolve);
+        } finally {
+            queries.unlock();
+        }
     }
 
     // The biome wrapper exists before LevelEvent.Load. An unbound sample leaves the native winner intact.
@@ -144,18 +185,36 @@ final class IrisTerrain implements AutoCloseable {
             if (sample != null && sample.x == x && sample.z == z) {
                 return sample.column;
             }
+            long revision = ProvisionalSampling.revision();
             long column = sampler.sample(x, z);
-            samples.set(slot, new Sample(x, z, column));
+            // A pending hydrology plan can give the owner a temporary natural height. Never publish
+            // that answer or evict a worker's completed sample while the owner is still reading it.
+            if (revision == ProvisionalSampling.revision()) {
+                samples.compareAndSet(slot, sample, new Sample(x, z, column));
+            }
             return column;
         }
     }
 
     // The generator drains interior queries before close. Never hold a map lock across Iris.
-    AuramCaveMask caveMask(int chunkX, int chunkZ) {
+    private AuramEngine activeEngine() {
         AuramEngine active = engine;
         if (active == null) {
             throw new IllegalStateException("Iris terrain requested outside the Overworld lifetime");
         }
+        return active;
+    }
+
+    int baseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level) {
+        return activeEngine().baseHeight(x, z, type, level);
+    }
+
+    NoiseColumn baseColumn(int x, int z, LevelHeightAccessor level) {
+        return activeEngine().baseColumn(x, z, level);
+    }
+
+    AuramCaveMask caveMask(int chunkX, int chunkZ) {
+        AuramEngine active = activeEngine();
         long key = ChunkPos.asLong(chunkX, chunkZ);
         AuramCaveMask cached = caveMasks.get(key);
         if (cached != null) {
@@ -179,15 +238,13 @@ final class IrisTerrain implements AutoCloseable {
 
     // Serialize engine misses through the copy. No map lock spans generation or river planning.
     private synchronized Snapshot generate(int chunkX, int chunkZ, long key) {
-        if (engine == null) {
-            throw new IllegalStateException("Iris terrain requested outside the Overworld lifetime");
-        }
+        AuramEngine active = activeEngine();
         Snapshot cached = chunks.get(key);
         if (cached != null) {
             return cached;
         }
 
-        AuramEngine.Terrain terrain = engine.generate(chunkX, chunkZ);
+        AuramEngine.Terrain terrain = active.generate(chunkX, chunkZ);
         BlockState[] blocks = new BlockState[height * 256];
         for (int y = minY; y < minY + height; y++) {
             for (int z = 0; z < 16; z++) {

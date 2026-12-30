@@ -19,7 +19,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -39,7 +38,6 @@ final class EditorApply {
     static final EditorError.Code PACK_ACTIVE = new EditorError.Code("pack-active", 409);
     static final EditorError.Code CONFLICT = new EditorError.Code("conflict", 409);
     static final EditorError.Code INVALID_PACK = new EditorError.Code("invalid-pack", 422);
-    private static final Duration RELOAD_LIMIT = Duration.ofSeconds(60);
     private static final int MAX_PROBLEMS = 20;
     private static final int MAX_PROBLEM = 500;
 
@@ -65,8 +63,12 @@ final class EditorApply {
     record Change(EditorSnapshot pack, String revision, Map<String, Optional<String>> files) {
     }
 
-    /** {@code hotload} is null when no studio world has the pack open, else why one could not take the files over. */
-    record Applied(PackManifest pack, String backup, JsonArray hotload) {
+    /** The write is committed. The optional reload still owns this pack's queue position. */
+    record Applied(PackManifest pack, String backup, StudioReload reload) {
+        /** Only read for a finished change. No hotload field when there were no readers. */
+        JsonArray hotload() {
+            return reload == null ? null : reload.result().getNow(null);
+        }
     }
 
     private record Stamp(FileTime modified, long size, Object key) {
@@ -128,12 +130,12 @@ final class EditorApply {
         } catch (LifecycleOperationCoordinator.BusyException busy) {
             throw new EditorError(EditorError.Code.BUSY, busy.getMessage());
         }
-        JsonArray hotload = null;
+        StudioReload reload = null;
         if (!readers.isEmpty()) {
             step.accept(EditorChanges.State.RELOADING);
-            hotload = StudioReload.run(readers, RELOAD_LIMIT);
+            reload = StudioReload.run(readers, expected.revision());
         }
-        return new Applied(expected, backup.getFileName().toString(), hotload);
+        return new Applied(expected, backup.getFileName().toString(), reload);
     }
 
     // Includes metadata that is deliberately not sent to the client, and hidden files.

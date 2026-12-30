@@ -3,10 +3,12 @@ package art.arcane.iris.generation.hydrology.plan;
 import art.arcane.iris.generation.concurrent.GenerationWait;
 import art.arcane.iris.generation.cache.HeapBytes;
 import art.arcane.iris.generation.concurrent.MultiBurst;
+import art.arcane.iris.generation.context.GenerationStoppedException;
 import art.arcane.iris.generation.memory.CacheMeter;
 import art.arcane.iris.generation.memory.ChunksInFlight;
 import art.arcane.iris.generation.memory.MemoryBudget;
 import art.arcane.iris.generation.runtime.GenerationMeter;
+import art.arcane.iris.generation.runtime.PreviewWork;
 import art.arcane.iris.spi.IrisLogging;
 
 import java.io.UncheckedIOException;
@@ -60,6 +62,7 @@ public final class HydrologyPlanCache {
     private final ExecutorService pool;
     private final int speculativeParallelism;
     private final BooleanSupplier mainThread;
+    private final PreviewWork previewWork;
     private final Object lock = new Object();
     private final PriorityQueue<Job> queue = new PriorityQueue<>(Comparator.comparingLong((Job job) -> job.priority).thenComparingLong(job -> job.order));
     private final AtomicLong clock = new AtomicLong();
@@ -82,6 +85,13 @@ public final class HydrologyPlanCache {
     public HydrologyPlanCache(HydrologySettings settings, Function<RegionKey, RegionPlan> regionPlanner,
                               BiFunction<WindowKey, List<RegionPlan>, WindowPlan> windowPlanner, ExecutorService pool, BooleanSupplier mainThread,
                               MemoryBudget budget) {
+        this(settings, regionPlanner, windowPlanner, pool, mainThread, budget, null);
+    }
+
+    public HydrologyPlanCache(HydrologySettings settings, Function<RegionKey, RegionPlan> regionPlanner,
+                              BiFunction<WindowKey, List<RegionPlan>, WindowPlan> windowPlanner, ExecutorService pool, BooleanSupplier mainThread,
+                              MemoryBudget budget, PreviewWork previewWork) {
+        this.previewWork = previewWork;
         this.regionPlanner = Objects.requireNonNull(regionPlanner, "regionPlanner");
         this.windowPlanner = Objects.requireNonNull(windowPlanner, "windowPlanner");
         this.persist = Objects.requireNonNull(settings, "settings").persist();
@@ -97,6 +107,14 @@ public final class HydrologyPlanCache {
                                             BooleanSupplier mainThread) {
         return new HydrologyPlanCache(settings, Objects.requireNonNull(regions, "regions")::plan, Objects.requireNonNull(windows, "windows")::plan,
                 pool, mainThread);
+    }
+
+    public PreviewWork previewWork() {
+        return previewWork;
+    }
+
+    private boolean previewStopped() {
+        return previewWork != null && previewWork.stopped();
     }
 
     public IndexedWindow window(WindowKey key) {
@@ -216,7 +234,7 @@ public final class HydrologyPlanCache {
         Job job = new Job(null, task, dropped, clock.incrementAndGet());
         boolean queued;
         synchronized (lock) {
-            queued = !closed;
+            queued = !closed && !previewStopped();
             if (queued) {
                 job.priority = speculativePriority();
                 queue.add(job);
@@ -233,6 +251,9 @@ public final class HydrologyPlanCache {
         if (rings < 0 || maxChunkX < minChunkX || maxChunkZ < minChunkZ) {
             throw new IllegalArgumentException("Invalid prepare area " + minChunkX + "," + minChunkZ + " to " + maxChunkX + "," + maxChunkZ
                     + " with " + rings + " rings");
+        }
+        if (previewStopped()) {
+            return CompletableFuture.failedFuture(new GenerationStoppedException());
         }
         if (closed) {
             return CompletableFuture.completedFuture(null);
@@ -286,7 +307,7 @@ public final class HydrologyPlanCache {
             dropped = new ArrayList<>(queue);
             queue.clear();
         }
-        CancellationException failure = new CancellationException("Hydrology plan cache is closed.");
+        CancellationException failure = cancellation();
         for (Job job : dropped) {
             job.drop(failure);
         }
@@ -299,16 +320,16 @@ public final class HydrologyPlanCache {
 
     private CompletableFuture<IndexedWindow> obtainWindow(WindowKey key, long priority, boolean preview) {
         Objects.requireNonNull(key, "key");
-        if (closed) {
-            return CompletableFuture.failedFuture(new CancellationException("Hydrology plan cache is closed."));
+        if (closed || previewStopped()) {
+            return CompletableFuture.failedFuture(cancellation());
         }
         return windows.obtain(key, preview, held(priority)).future.copy();
     }
 
     private CompletableFuture<RegionPlan> obtainRegion(RegionKey key, long priority, boolean preview) {
         Objects.requireNonNull(key, "key");
-        if (closed) {
-            return CompletableFuture.failedFuture(new CancellationException("Hydrology plan cache is closed."));
+        if (closed || previewStopped()) {
+            return CompletableFuture.failedFuture(cancellation());
         }
         return regions.obtain(key, preview, held(priority)).future.copy();
     }
@@ -444,6 +465,7 @@ public final class HydrologyPlanCache {
         try (GenerationMeter.Section ignored = GenerationMeter.shared(GenerationMeter.Stage.WATER_PLANS, WINDOW)) {
             plan = windowPlanner.apply(key, plans);
         }
+        if (previewWork != null) previewWork.check();
         IndexedWindow window = IndexedWindow.of(plan);
         requireUninterrupted(key);
         windows.meter.miss(System.nanoTime() - started);
@@ -468,6 +490,7 @@ public final class HydrologyPlanCache {
         try (GenerationMeter.Section ignored = GenerationMeter.shared(GenerationMeter.Stage.WATER_PLANS, REGION)) {
             plan = regionPlanner.apply(key);
         }
+        if (previewWork != null) previewWork.check();
         requireUninterrupted(key);
         regions.meter.miss(System.nanoTime() - started);
         persist(target -> target.writeRegion(plan), key);
@@ -504,7 +527,7 @@ public final class HydrologyPlanCache {
             if (slot.future.isDone() || slot.withdrawn) {
                 return;
             }
-            queued = !closed;
+            queued = !closed && !previewStopped();
             if (queued) {
                 job.priority = slot.priority;
                 slot.job = job;
@@ -512,13 +535,23 @@ public final class HydrologyPlanCache {
             }
         }
         if (!queued) {
-            slot.fail(new CancellationException("Hydrology plan cache is closed."));
+            slot.fail(cancellation());
             return;
         }
         dispatch();
     }
 
     private void runNext() {
+        if (previewWork == null) {
+            runJob();
+        } else {
+            // Close owns the remaining queue. A late executor ticket must not
+            // trigger even a cleanup callback after retirement.
+            previewWork.runIfActive(this::runJob);
+        }
+    }
+
+    private void runJob() {
         Job job;
         boolean speculative;
         synchronized (lock) {
@@ -539,15 +572,15 @@ public final class HydrologyPlanCache {
             }
         }
         try {
-            if (closed) {
-                job.drop(new CancellationException("Hydrology plan cache is closed."));
+            if (closed || previewStopped()) {
+                job.drop(cancellation());
                 return;
             }
             job.body.run();
         } catch (Throwable failure) {
             if (job.slot != null) {
                 job.slot.fail(failure);
-            } else if (!closed) {
+            } else if (!closed && !(failure instanceof GenerationStoppedException && previewStopped())) {
                 IrisLogging.reportError("A speculative hydrology task failed.", failure);
             }
         } finally {
@@ -555,7 +588,7 @@ public final class HydrologyPlanCache {
                 boolean pending;
                 synchronized (lock) {
                     runningSpeculative--;
-                    pending = !closed && !queue.isEmpty();
+                    pending = !closed && !previewStopped() && !queue.isEmpty();
                 }
                 if (pending) {
                     dispatch();
@@ -641,9 +674,13 @@ public final class HydrologyPlanCache {
         }
     }
 
+    private CancellationException cancellation() {
+        return previewStopped() ? new GenerationStoppedException() : new CancellationException("Hydrology plan cache is closed.");
+    }
+
     private void requireOpen() {
-        if (closed) {
-            throw new CancellationException("Hydrology plan cache is closed.");
+        if (closed || previewStopped()) {
+            throw cancellation();
         }
     }
 
@@ -653,9 +690,13 @@ public final class HydrologyPlanCache {
         }
     }
 
-    private static <T> T await(CompletableFuture<T> future) {
+    private <T> T await(CompletableFuture<T> future) {
         try {
-            GenerationWait.beforeGet(future);
+            if (previewWork == null) {
+                GenerationWait.beforeGet(future);
+            } else {
+                previewWork.beforeGet(future);
+            }
             return future.get();
         } catch (InterruptedException interruption) {
             Thread.currentThread().interrupt();
@@ -856,6 +897,10 @@ public final class HydrologyPlanCache {
         }
 
         private void succeed(V value) {
+            if (previewStopped()) {
+                fail(new GenerationStoppedException());
+                return;
+            }
             weight = SLOT_BYTES + shelf.weigher.applyAsLong(value);
             release();
             if (future.complete(value)) {

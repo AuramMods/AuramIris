@@ -1,20 +1,22 @@
 package art.arcane.iris.pack.datapack;
 
-import art.arcane.iris.spi.IrisPlatforms;
-import art.arcane.iris.pack.datapack.v1217.DataFixerV1217;
+import art.arcane.iris.pack.datapack.v1201.DataFixerV1201;
 import art.arcane.iris.pack.datapack.v1206.DataFixerV1206;
+import art.arcane.iris.pack.datapack.v1217.DataFixerV1217;
+import art.arcane.iris.pack.datapack.v263.DataFixerV263;
+import art.arcane.iris.pack.datapack.v264.DataFixerV264;
+import art.arcane.iris.spi.IrisPlatforms;
 import art.arcane.volmlib.util.collection.KMap;
 import lombok.AccessLevel;
 import lombok.Getter;
 
 import java.util.function.Supplier;
-import art.arcane.iris.pack.datapack.v263.DataFixerV263;
-import art.arcane.iris.pack.datapack.v264.DataFixerV264;
 
 //https://minecraft.wiki/w/Pack_format
 @Getter
 public enum DataVersion {
     UNSUPPORTED("0.0.0", 0, 0, () -> null),
+    V1_20_1("1.20.1", 15, 3465, DataFixerV1201::new),
     V1_21_1("1.21.1", 48, 3955, DataFixerV1206::new),
     V26_1_2("26.1.2", 101, 4790, DataFixerV1217::new),
     V26_2("26.2", 107, 4903, DataFixerV1217::new),
@@ -47,6 +49,7 @@ public enum DataVersion {
             return UNSUPPORTED;
         }
         return switch (version) {
+            case "1.20.1" -> V1_20_1;
             case "1.21.1" -> V1_21_1;
             case "26.1.2" -> V26_1_2;
             case "26.2", "26.2.0" -> V26_2;

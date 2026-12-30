@@ -146,7 +146,17 @@ public class IrisStructureComponent extends IrisMantleComponent {
         Set<IrisStructurePlacement> placements = placements();
         loadTogether(placements);
         return new StructureStartReach(engine, revision, placements, this::blocksFrom,
+                (placement, chunkX, chunkZ) -> fallbackReach(engine, placement, chunkX, chunkZ, objects),
                 (placement, chunkX, chunkZ, possible) -> footprint(engine, placement, chunkX, chunkZ, objects, possible));
+    }
+
+    private static ChunkArea fallbackReach(Engine engine, IrisStructurePlacement placement, int chunkX, int chunkZ, int objects) {
+        var complex = engine.getComplex();
+        if (objects < 0 || complex != null && complex.isPlatformMainThread()) {
+            return null;
+        }
+        LayoutBounds bounds = IrisStructureLocator.fallbackSiteBounds(engine, placement, chunkX, chunkZ, clearance(placement, objects));
+        return bounds == null ? null : ChunkArea.of(bounds);
     }
 
     /** Null when no site stands there. */
@@ -246,7 +256,7 @@ public class IrisStructureComponent extends IrisMantleComponent {
         int objects = objectBlocks();
         int max = 0;
         for (IrisStructure structure : structures(placement)) {
-            int around = Math.max(Math.max(blocksMoved(placement), objects), isDungeon(structure) ? CaveWorks.WAY_REACH : 0);
+            int around = Math.max(clearance(placement, objects), isDungeon(structure) ? CaveWorks.WAY_REACH : 0);
             max = Math.max(max, Math.max(1, structure.getMaxSizeChunks()) * 16 + around);
         }
         return max;
@@ -268,6 +278,11 @@ public class IrisStructureComponent extends IrisMantleComponent {
             }
         }
         return found;
+    }
+
+    /** The wider of the terrain a structure moves and the objects it can clear whole. */
+    static int clearance(IrisStructurePlacement placement, int objects) {
+        return Math.max(blocksMoved(placement), objects);
     }
 
     /** How far past its own columns the structure moves terrain. */

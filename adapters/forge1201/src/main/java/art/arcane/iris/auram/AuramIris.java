@@ -2,7 +2,9 @@ package art.arcane.iris.auram;
 
 import art.arcane.iris.auram.census.WorldgenCensus;
 import art.arcane.iris.auram.command.IrisCommands;
+import art.arcane.iris.auram.engine.ForgeMarkerLoot;
 import art.arcane.iris.auram.generator.AuramGenerators;
+import art.arcane.iris.auram.halls.ProvingHalls;
 import art.arcane.iris.auram.generator.IrisBiomeSource;
 import art.arcane.iris.auram.objects.IrisObjects;
 import art.arcane.iris.auram.probe.ChunkProbe;
@@ -25,6 +27,8 @@ public final class AuramIris {
         IrisRelic.register(modBus);
         HabitatStructureModifier.register(modBus);
         IrisObjects.register(modBus);
+        ProvingHalls.register(modBus);
+        ForgeMarkerLoot.register(modBus);
         WorldgenCensus.register();
         ChunkProbe.register();
         BiomeSurvey.register();

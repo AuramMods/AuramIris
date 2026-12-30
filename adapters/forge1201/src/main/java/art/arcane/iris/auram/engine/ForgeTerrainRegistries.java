@@ -12,18 +12,21 @@ import art.arcane.volmlib.nativelib.terrain.NativeBlockState;
 import art.arcane.volmlib.nativelib.terrain.NativeNumericRange;
 import art.arcane.volmlib.nativelib.terrain.NativeWorld;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 import net.minecraft.world.level.storage.loot.LootDataType;
 
 import java.util.HashMap;
@@ -39,14 +42,16 @@ final class ForgeTerrainRegistries implements PlatformRegistries, PlatformBiomeW
     private final Map<String, ForgeBlock> blocks = new ConcurrentHashMap<>();
     private final Map<ResourceLocation, BiomeEntry> biomes = new ConcurrentHashMap<>();
 
-    private RegistryAccess access;
+    private final ForgeGenerationRegistry generation;
 
     ForgeTerrainRegistries(RegistryAccess access) {
-        this.access = access;
+        this.generation = new ForgeGenerationRegistry(access);
     }
 
+    @Override public ForgeGenerationRegistry generationRegistry() { return generation; }
+
     private <T> Registry<T> registry(ResourceKey<Registry<T>> key) {
-        return access.registryOrThrow(key);
+        return generation.registry(key);
     }
 
     private static ResourceLocation id(String key) {
@@ -100,8 +105,8 @@ final class ForgeTerrainRegistries implements PlatformRegistries, PlatformBiomeW
     public NativeBiome biome(String key) {
         ResourceLocation id = id(key);
         return id == null ? null : biomes.computeIfAbsent(id, location ->
-                registry(Registries.BIOME).getOptional(location)
-                        .map(value -> new BiomeEntry(location.toString(), location.getNamespace(), value)).orElse(null));
+                generation.biome(location)
+                        .map(holder -> new BiomeEntry(location.toString(), location.getNamespace(), holder.value())).orElse(null));
     }
 
     @Override
@@ -157,6 +162,12 @@ final class ForgeTerrainRegistries implements PlatformRegistries, PlatformBiomeW
     @Override public List<String> particleKeys() { return keys(registry(Registries.PARTICLE_TYPE)); }
     @Override public List<String> soundKeys() { return keys(registry(Registries.SOUND_EVENT)); }
     @Override public List<String> structureKeys() { return keys(registry(Registries.STRUCTURE)); }
+    @Override
+    public List<String> jigsawStructureKeys() {
+        return registry(Registries.STRUCTURE).holders().filter(holder -> holder.value() instanceof JigsawStructure)
+                .map(holder -> holder.key().location().toString()).sorted().toList();
+    }
+
     @Override public List<String> structureSetKeys() { return keys(registry(Registries.STRUCTURE_SET)); }
     @Override public List<String> templatePoolKeys() { return keys(registry(Registries.TEMPLATE_POOL)); }
     @Override public List<String> biomeTagKeys() { return tags(registry(Registries.BIOME)); }
@@ -170,15 +181,31 @@ final class ForgeTerrainRegistries implements PlatformRegistries, PlatformBiomeW
 
     @Override
     public List<String> possibleBiomeKeys(NativeWorld world) {
-        return List.of(Biomes.PLAINS.location().toString());
+        if (world == null || !(world.nativeHandle() instanceof ServerLevel level)) return List.of();
+        return possibleKeys(level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes());
+    }
+
+    static List<String> possibleKeys(Set<Holder<Biome>> possible) {
+        return possible.stream().flatMap(holder -> holder.unwrapKey().stream())
+                .map(key -> key.location().toString()).sorted().toList();
     }
 
     @Override
     public List<String> reachableStructureKeys(NativeWorld world) {
-        var plains = registry(Registries.BIOME).getHolderOrThrow(Biomes.PLAINS);
-        return registry(Registries.STRUCTURE_SET).stream().flatMap(set -> set.structures().stream())
-                .map(entry -> entry.structure()).filter(holder -> holder.value().biomes().contains(plains))
-                .map(holder -> holder.unwrapKey().orElseThrow().location().toString()).distinct().sorted().toList();
+        if (world == null || !(world.nativeHandle() instanceof ServerLevel level)) return List.of();
+        if (!level.structureManager().shouldGenerateStructures()) return List.of();
+        var chunks = level.getChunkSource();
+        return reachableKeys(chunks.getGenerator().getBiomeSource().possibleBiomes(),
+                chunks.getGeneratorState().possibleStructureSets());
+    }
+
+    // Match WorldgenCensus. Querying placements or constructing starts can affect Streams promises.
+    static List<String> reachableKeys(Set<Holder<Biome>> possible, List<Holder<StructureSet>> sets) {
+        return sets.stream().flatMap(set -> set.value().structures().stream())
+                .map(entry -> entry.structure())
+                .filter(holder -> holder.value().biomes().stream().anyMatch(possible::contains))
+                .flatMap(holder -> holder.unwrapKey().stream())
+                .map(key -> key.location().toString()).distinct().sorted().toList();
     }
 
     @Override
@@ -186,7 +213,8 @@ final class ForgeTerrainRegistries implements PlatformRegistries, PlatformBiomeW
         ResourceLocation id = id(key);
         return id == null ? List.of() : registry(Registries.STRUCTURE).getOptional(id).stream()
                 .flatMap(structure -> structure.biomes().stream())
-                .map(biome -> biome.unwrapKey().orElseThrow().location().toString()).sorted().toList();
+                .flatMap(biome -> biome.unwrapKey().stream())
+                .map(biome -> biome.location().toString()).sorted().toList();
     }
 
     @Override
@@ -217,7 +245,7 @@ final class ForgeTerrainRegistries implements PlatformRegistries, PlatformBiomeW
     }
 
     void clear() {
-        access = null;
+        generation.clear();
         biomes.clear();
         blocks.clear();
     }

@@ -1,0 +1,1258 @@
+--- a/app/lib/iris_side.dart
++++ b/app/lib/iris_side.dart
+@@ -5,6 +5,13 @@
+   void showIris(String page) {
+     leaveScreen();
+     setState(() {
++      // The map or region view may have moved the cursor since these
++      // controls were last on screen. Keep only unfinished input.
++      if (page == 'Iris checks') {
++        for (final field in ['Chunk X', 'Chunk Z']) {
++          if (!invalid.contains(field)) numbers.remove(field);
++        }
++      }
+       irisPage = page;
+       servers.page = null;
+       tab = 'Iris';
+@@ -89,6 +96,9 @@
+       if (host.hasEngine) ...<Widget>[
+         label('Iris $irisVersion on this computer'),
+         ...shareControls(),
++      ] else if (link == null && servers.follow?.localPreview == true) ...<Widget>[
++        hint('Use Iris checks to generate a chunk from the applied pack on this computer.'),
++        bar(<Widget>[action('Iris checks', () => showIris('Iris checks'))]),
+       ] else if (link == null)
+         _PairPreview(this)
+       else ...<Widget>[
+@@ -180,8 +190,34 @@
+     );
+   }
+ 
++  void _generateApplied(ServerFollow server) {
++    if (history == null || dirty || invalid.isNotEmpty || generating || server.previewProblem != null) return;
++    final Pack source = pack;
++    final int x = cx, z = cz;
++    const interrupted = FormatException('Preview interrupted. Check Server changes, then generate again.');
++    unawaited(generateView<AppliedChunk>((Report report) async {
++      final int request = _requestId;
++      bool wanted() => mounted && _requestId == request && history?.current == source &&
++          servers.follow == server && !dirty && invalid.isEmpty && cx == x && cz == z;
++      report('Generating isolated Iris terrain');
++      try {
++        return await server.generatePreview(x, z, wanted: wanted, progress: (int done, int total) {
++          report('Reading chunk', done / total);
++        });
++      } on NotWanted {
++        if (wanted()) throw interrupted;
++        throw const PreviewCancelled();
++      } on NotConnected {
++        throw const FormatException('The connection changed. Generate again once connected.');
++      }
++    }, (result) {
++      if (!server.showPreview(result)) throw interrupted;
++    }));
++  }
++
+   Widget generation(double height, {required bool batch}) {
+-    if (!host.hasEngine && (batch || previewLink == null)) {
++    final ServerFollow? server = !host.hasEngine && !batch && previewLink == null ? servers.follow : null;
++    if (server == null && !host.hasEngine && (batch || previewLink == null)) {
+       return stack(<Widget>[
+         heading(irisPage),
+         if (batch) ...<Widget>[
+@@ -191,14 +227,40 @@
+           _PairPreview(this),
+       ]);
+     }
+-    final Chunk? current = regionMode && !batch ? null : chunk;
+-    final (RegionStep, int)? area = regionMode && !batch ? generatedArea : null;
++    final String? blocked = server == null ? null
++        : dirty ? 'Wait for the draft to save, then Apply your edits in Server changes.'
++        : server.previewProblem;
++    final AppliedChunk? applied = blocked == null && invalid.isEmpty ? server?.appliedChunk : null;
++    final Chunk? current = server != null
++        ? (applied?.chunk.x == cx && applied?.chunk.z == cz ? applied?.chunk : null)
++        : regionMode && !batch ? null : chunk;
++    final (RegionStep, int)? area = server == null && regionMode && !batch ? generatedArea : null;
++    void move(bool east, num value) {
++      if (server != null && generating) cancelGeneration();
++      if (east) {
++        cx = value.toInt();
++      } else {
++        cz = value.toInt();
++      }
++    }
++    final int maxChunk = server == null ? 1875000 : 1874999;
+     return stack(<Widget>[
+       heading(irisPage),
++      if (server != null) ...<Widget>[
++        label('Iris engine  ·  Applied pack ${server.draft.pack}  ·  Current Overworld seed', bold: true, wrap: true),
++        hint('This isolated chunk shows terrain before world decoration. Browser maps and 3D world views are estimates.'),
++        if (blocked != null) ...<Widget>[
++          label(blocked, wrap: true),
++          bar(<Widget>[
++            action(changesPage, () => showIris(changesPage)),
++            if (!server.online) action(connectionPage, () => showIris(connectionPage)),
++          ]),
++        ],
++      ],
+       bar(<Widget>[
+-        number('World seed', seed, (num v) => seed = v.toInt()),
+-        number('Chunk X', cx, (num v) => cx = v.toInt(), min: -1875000, max: 1875000),
+-        number('Chunk Z', cz, (num v) => cz = v.toInt(), min: -1875000, max: 1875000),
++        if (server == null) number('World seed', seed, (num v) => seed = v.toInt()),
++        number('Chunk X', cx, (num v) => move(true, v), min: -1875000, max: maxChunk),
++        number('Chunk Z', cz, (num v) => move(false, v), min: -1875000, max: maxChunk),
+         if (batch) number('Radius in chunks', batchRadius, (num v) => batchRadius = v.toInt(), min: 0),
+       ]),
+       bar(<Widget>[
+@@ -209,12 +271,13 @@
+             batch
+                 ? 'Generate ${counted(math.pow(batchRadius * 2 + 1, 2).toInt(), 'chunk')}'
+                 : 'Generate chunk',
+-            invalid.isEmpty ? () => generateChunk(batch: batch) : null,
++            invalid.isNotEmpty || blocked != null ? null
++                : server != null ? () => _generateApplied(server) : () => generateChunk(batch: batch),
+             primary: true,
+           ),
+         if ((host.hasEngine || previewLink?.supportsRegions == true) && !batch && !generating)
+           action('Generate region 32 × 32', invalid.isEmpty ? generateArea : null),
+-        if (!batch && generatedArea != null && chunk != null)
++        if (server == null && !batch && generatedArea != null && chunk != null)
+           tool(regionMode ? 'Show chunk' : 'Show region', () => setState(() => regionMode = !regionMode)),
+         if (generating) hint('$activity   ${watch.elapsed.inSeconds}s'),
+       ]),
+@@ -224,10 +287,15 @@
+         if (area.$1.complete < RegionStream.chunks && !generating) hint(area.$1.progress),
+       ]
+       else if (current != null) ...<Widget>[
+-        chunkView(current, math.max(250, height - 260), pack.key),
+-        heading(
+-          'Chunk ${current.x}, ${current.z}  ·  Seed ${current.seed}  ·  ${current.height} levels  ·  ${counted(current.palette.length, 'block')}',
+-        ),
++        if (applied != null)
++          label('Applied revision ${applied.revision.substring(0, 12)}  ·  Chunk ${current.x}, ${current.z}  ·  Seed ${current.seed}',
++              wrap: true, selectable: true, mono: true),
++        chunkView(current, math.max(250, height - (server == null ? 260 : 340)), pack.key),
++        heading([
++          if (applied == null) 'Chunk ${current.x}, ${current.z}  ·  Seed ${current.seed}',
++          '${current.height} levels',
++          counted(current.palette.length, 'block'),
++        ].join('  ·  ')),
+         bar(<Widget>[
+           for (final String key in current.palette)
+             _Press(
+--- a/app/lib/map_view.dart
++++ b/app/lib/map_view.dart
+@@ -427,7 +427,8 @@
+       ? (generating ? 'Planning water…' : rivers ? 'Partial coverage' : 'Some rivers are missing')
+       : canRenderMaps && !map.exact && generating
+       ? 'Refining…'
+-      : map.gaps.isEmpty ? '' : map.source;
++      : map.gaps.isNotEmpty ? map.source
++      : !map.exact && servers.follow != null ? 'Estimate' : '';
+ 
+   Widget _field(WorldMap map, double width, double height, double totalWidth) {
+     final MapRequest r = map.request;
+--- a/app/lib/preview.dart
++++ b/app/lib/preview.dart
+@@ -103,7 +103,9 @@
+     this.start,
+   );
+ 
+-  factory Chunk.read(Uint8List dump) {
++  // Bundled samples end after the block indices. A paired Forge result
++  // must also contain exactly one complete biome palette and end marker.
++  factory Chunk.read(Uint8List dump, {bool requireBiomes = false}) {
+     if (dump.length < 36) throw const FormatException('Incomplete Iris dump');
+     final data = ByteData.sublistView(dump);
+     var pos = 0;
+@@ -134,20 +136,33 @@
+     final minY = integer(), height = integer();
+     if (dump[pos++] != 1) throw const FormatException('No chunk generated');
+     final x = integer(), z = integer();
+-    final count = integer();
+-    if (count <= 0 || count > 65535 || height < 1 || height > 4064) {
+-      throw const FormatException('Invalid volume');
+-    }
+-    final palette = List.generate(count, (_) => string());
+-    if (pos + height * 256 * (count > 256 ? 2 : 1) > dump.length) {
+-      throw const FormatException('Incomplete chunk');
+-    }
+-    for (int i = 0; i < height * 256; i++) {
+-      final index = count > 256
+-          ? data.getUint16(pos + 2 * i)
+-          : data.getUint8(pos + i);
+-      if (index >= count) {
+-        throw const FormatException('Invalid chunk palette index');
++    List<String> readPalette() {
++      final count = integer();
++      if (count <= 0 || count > 65535 || height < 1 || height > 4064) {
++        throw const FormatException('Invalid volume');
++      }
++      return List.generate(count, (_) => string());
++    }
++
++    void readIndices(int count) {
++      final width = count > 256 ? 2 : 1;
++      final end = pos + height * 256 * width;
++      if (end > dump.length) throw const FormatException('Incomplete chunk');
++      for (; pos < end; pos += width) {
++        final index = width == 2 ? data.getUint16(pos) : data.getUint8(pos);
++        if (index >= count) {
++          throw const FormatException('Invalid chunk palette index');
++        }
++      }
++    }
++
++    final palette = readPalette();
++    final start = pos;
++    readIndices(palette.length);
++    if (requireBiomes) {
++      readIndices(readPalette().length);
++      if (pos + 1 != dump.length || dump[pos] != 0) {
++        throw const FormatException('Invalid chunk terminator');
+       }
+     }
+     return Chunk._(
+@@ -159,7 +174,7 @@
+       z,
+       palette,
+       data,
+-      pos,
++      start,
+     );
+   }
+   String block(int column, int y) {
+--- /dev/null
++++ b/app/lib/server/applied_preview.dart
+@@ -0,0 +1,246 @@
++part of 'server_follow.dart';
++
++/// A result belongs to a particular open document and authenticated session.
++/// A reconnect can change the world seed even when the files are identical.
++typedef _PreviewSource = ({
++  ServerConnection connection,
++  int session,
++  PackFiles files,
++  String revision,
++});
++
++class AppliedChunk {
++  AppliedChunk._(this._source, this._request, this.chunk);
++
++  final _PreviewSource _source;
++  final int _request;
++  final Chunk chunk;
++  String get revision => _source.revision;
++}
++
++extension AppliedPreview on ServerFollow {
++  bool get localPreview => _open && _connection?.loopbackSession != null;
++
++  /// The editor's last manifest must describe the actual open draft. In
++  /// particular, an edit is dirty before the asynchronous comparison runs.
++  String? get previewProblem {
++    if (!localPreview) {
++      return 'Connect directly to Studio on this computer to generate a chunk.';
++    }
++    if (gone != null || _connection!.pack != draft.pack || plan.paused) {
++      return 'Reopen this pack from the connected server.';
++    }
++    if (applying || draft.change != null) return 'Waiting for Apply to finish.';
++    if (plan.conflicts.isNotEmpty) {
++      return 'Resolve conflicts in Server changes before generating.';
++    }
++    if (_stale ||
++        _readingManifest > 0 ||
++        draft.revision == null ||
++        plan.incoming.isNotEmpty ||
++        problem.isNotEmpty) {
++      return 'Waiting for the current server revision. Check Server changes.';
++    }
++    if (!draft.knows(side.files) || plan.outgoing.isNotEmpty || draft.edited) {
++      return 'Apply your edits in Server changes before generating.';
++    }
++    return null;
++  }
++
++  _PreviewSource? get _previewSource {
++    if (previewProblem != null) return null;
++    return (
++      connection: _connection!,
++      session: _connection!.loopbackSession!,
++      files: side.files,
++      revision: draft.revision!,
++    );
++  }
++
++  /// Recheck on both delivery and display, including after pairing again.
++  AppliedChunk? get appliedChunk {
++    final shown = _shownPreview;
++    if (shown == null ||
++        shown._request != _previewRequest ||
++        shown._source != _previewSource) {
++      return null;
++    }
++    return shown;
++  }
++
++  bool showPreview(AppliedChunk result) {
++    if (result._request != _previewRequest ||
++        result._source != _previewSource) {
++      return false;
++    }
++    _shownPreview = result;
++    return true;
++  }
++
++  Future<AppliedChunk> generatePreview(
++    int x,
++    int z, {
++    required bool Function() wanted,
++    Progress? progress,
++  }) async {
++    final source = _previewSource;
++    if (source == null || !wanted()) throw const NotWanted();
++    if (!_digest.hasMatch(source.revision) ||
++        x < -1875000 ||
++        x > 1874999 ||
++        z < -1875000 ||
++        z > 1874999) {
++      throw const FormatException(
++        'Check the applied revision and chunk coordinates.',
++      );
++    }
++    _invalidatePreview();
++    final request = _previewRequest;
++    bool current() =>
++        request == _previewRequest && wanted() && source == _previewSource;
++    final path = '/v1/packs/${Uri.encodeComponent(draft.pack)}/preview';
++    var volume = _PreviewVolume();
++    bool restarted = false;
++    while (current()) {
++      final ApiResponse response;
++      try {
++        response = await source.connection.ask(
++          ApiRequest(
++            'POST',
++            path,
++            body: <String, Object>{
++              'revision': source.revision,
++              'x': x,
++              'z': z,
++              'at': volume.length,
++            },
++          ),
++          wanted: current,
++        );
++      } on TransportFailure {
++        throw const FormatException(
++          'The local connection failed. Try again once connected.',
++        );
++      }
++      if (!current()) throw const NotWanted();
++      if (response.path != ConnectionPath.direct) throw _invalidPreview;
++      if (response.status == 409 && response.errorCode == 'stale-revision') {
++        _stale = true;
++        follow(Duration.zero);
++        throw const FormatException(
++          'The applied pack changed. Studio is refreshing it. Generate again when ready.',
++        );
++      }
++      if (response.status == 409 &&
++          response.errorCode == 'preview-expired' &&
++          volume.length > 0 &&
++          !restarted) {
++        restarted = true;
++        volume = _PreviewVolume();
++        continue;
++      }
++      if (response.status != 200) {
++        // Never echo arbitrary server text or transport details in Studio.
++        throw FormatException(switch (response.status) {
++          400 => 'Check the chunk coordinates.',
++          401 || 403 => 'This connection cannot read the applied pack.',
++          404 => 'This server does not offer a chunk preview for this pack.',
++          409 => 'The chunk download expired. Generate again.',
++          413 => 'This chunk is too large to preview.',
++          422 => 'Preview unavailable. Wait for the engine or repair the pack and Apply.',
++          429 || 503 => 'The preview engine is busy. Try again shortly.',
++          _ => 'The server could not generate this chunk. Try again.',
++        });
++      }
++      final chunk = volume.add(
++        response.body,
++        draft.pack,
++        source.revision,
++        x,
++        z,
++        progress,
++      );
++      if (chunk != null) {
++        if (!current()) throw const NotWanted();
++        return AppliedChunk._(source, request, chunk);
++      }
++    }
++    throw const NotWanted();
++  }
++}
++
++final _digest = RegExp(r'^[0-9a-f]{64}$');
++const _invalidPreview = FormatException(
++  'The server returned an invalid chunk. Generate again.',
++);
++
++class _PreviewVolume {
++  final BytesBuilder _pieces = BytesBuilder(copy: false);
++  int get length => _pieces.length;
++  (String, int, String)? _metadata;
++
++  Chunk? add(
++    Object? body,
++    String pack,
++    String revision,
++    int x,
++    int z,
++    Progress? progress,
++  ) {
++    if (body is! Map<String, Object?> ||
++        body['pack'] != pack ||
++        body['revision'] != revision ||
++        body['x'] != x ||
++        body['z'] != z ||
++        body['at'] != length) {
++      throw _invalidPreview;
++    }
++    final seed = body['seed'],
++        bytes = body['bytes'],
++        sha = body['sha256'],
++        text = body['volume'];
++    if (seed is! String ||
++        seed.length > 20 ||
++        bytes is! int ||
++        bytes < 1 ||
++        bytes > 8 << 20 ||
++        sha is! String ||
++        !_digest.hasMatch(sha) ||
++        text is! String ||
++        text.isEmpty ||
++        text.length > ((PackTransfer.pieceBytes + 2) ~/ 3) * 4) {
++      throw _invalidPreview;
++    }
++    final metadata = (seed, bytes, sha);
++    _metadata ??= metadata;
++    if (_metadata != metadata) throw _invalidPreview;
++    try {
++      final piece = base64Decode(text);
++      if (piece.isEmpty ||
++          piece.length > PackTransfer.pieceBytes ||
++          length + piece.length > bytes ||
++          base64Encode(piece) != text) {
++        throw _invalidPreview;
++      }
++      _pieces.add(piece);
++      progress?.call(length, bytes);
++      if (length < bytes) return null;
++      final raw = _pieces.takeBytes();
++      if (sha256.convert(raw).toString() != sha) throw _invalidPreview;
++      // Chunk.read reconstructs the signed long from its two 32-bit halves
++      // using BigInt. Never pass this seed through a JS number.
++      final chunk = Chunk.read(raw, requireBiomes: true);
++      if (chunk.dimension != pack ||
++          chunk.seed != seed ||
++          chunk.x != x ||
++          chunk.z != z) {
++        throw _invalidPreview;
++      }
++      return chunk;
++    } on FormatException {
++      throw _invalidPreview;
++    } on RangeError {
++      throw _invalidPreview;
++    }
++  }
++}
+--- a/app/lib/server/connection_rounds.dart
++++ b/app/lib/server/connection_rounds.dart
+@@ -209,7 +209,7 @@
+       }
+       if (!proven) return transportCopy('wrong-server');
+       if (!speaksProtocol(body)) return serverCopy('unsupported-protocol');
+-      return await race.turn(() => _goOnline(race, transport, body));
++      return await race.turn(() => _goOnline(race, transport, url, body));
+     } on TransportFailure catch (failure) {
+       return failure.copy;
+     } on Object {
+@@ -226,6 +226,7 @@
+   Future<ErrorCopy?> _goOnline(
+     _Race race,
+     ServerTransport transport,
++    String url,
+     Map<String, Object?> hello,
+   ) async {
+     final ConnectionPath path = transport.path;
+@@ -264,6 +265,7 @@
+         stream;
+     _hello = hello;
+     _transport = transport;
++    _activeUrl = url;
+     _subscription = subscription;
+     _streamPack = stream.$3;
+     _lost = Completer<void>();
+--- a/app/lib/server/connection_session.dart
++++ b/app/lib/server/connection_session.dart
+@@ -265,6 +265,7 @@
+       }
+       committed = true;
+       _streamPack = pack;
++      _activeUrl = url;
+       _commit(opened, subscription, body, openFrame, overlapping);
+       return true;
+     } on TransportFailure {
+--- a/app/lib/server/server_connection.dart
++++ b/app/lib/server/server_connection.dart
+@@ -125,6 +125,20 @@
+   /// Bumped whenever the online path changes or is lost; a probe that sees
+   /// another value than it started with gives up.
+   int _session = 0;
++  String _activeUrl = '';
++
++  /// Pin the URL used to open the winning transport. Pairing again can
++  /// replace the profile while the previous transport is still in use.
++  int? get loopbackSession =>
++      _status.online &&
++          _transport?.path == ConnectionPath.direct &&
++          token != null &&
++          _studioAddress.hasMatch(_activeUrl)
++      ? _session
++      : null;
++
++  static final RegExp _studioAddress = RegExp(r'^http://127\.0\.0\.1:[0-9]{1,5}/?$');
++
+   Completer<void>? _probeWake;
+ 
+   /// Ends a probe's overlap early; only the session ending completes it.
+@@ -376,7 +390,10 @@
+   /// Sends an authorized request on the open path. A path failure starts a
+   /// reconnect and is rethrown. A counted request refused as replayed takes
+   /// the server's counter and goes again once.
+-  Future<ApiResponse> request(ApiRequest request) async {
++  Future<ApiResponse> request(
++    ApiRequest request, {
++    bool Function()? wanted,
++  }) async {
+     if (_transport == null ||
+         _status.phase != ConnectionPhase.online ||
+         token == null) {
+@@ -385,6 +402,9 @@
+     await _slots.take();
+     try {
+       await _pacer.take();
++      // The path or document may have changed in either queue. There is
++      // no await between this check and _send capturing the transport.
++      if (wanted != null && !wanted()) throw const NotWanted();
+       final ApiResponse response = await _send(request);
+       if (request.counted && response.errorCode == 'counter-replayed') {
+         final Object? seen = response.error?['counter'];
+@@ -413,7 +433,7 @@
+       await _whenOnline(wanted);
+       final ApiResponse response;
+       try {
+-        response = await this.request(request);
++        response = await this.request(request, wanted: wanted);
+       } on TransportFailure {
+         // Something about this very request may be what ends the connection.
+         if (++lost == retryLimit) rethrow;
+--- a/app/lib/server/server_follow.dart
++++ b/app/lib/server/server_follow.dart
+@@ -1,9 +1,13 @@
+ import 'dart:async';
++import 'dart:convert';
+ import 'dart:typed_data';
++
++import 'package:crypto/crypto.dart';
+ 
+ import '../folder_sync.dart';
+ import '../iris_release.dart';
+ import '../pack_files.dart';
++import '../preview.dart' show Chunk;
+ import '../problem.dart';
+ import '../zip.dart';
+ import 'error_copy.dart';
+@@ -13,6 +17,8 @@
+ import 'server_draft.dart';
+ import 'server_hub.dart';
+ import 'transport.dart';
++
++part 'applied_preview.dart';
+ 
+ /// The draft as it is open in Studio.
+ abstract interface class DraftSide {
+@@ -85,6 +91,16 @@
+ 
+   /// Whether the manifest has to be read before anything is said.
+   bool _stale = true;
++  int _readingManifest = 0;
++
++  int _previewRequest = 0;
++  AppliedChunk? _shownPreview;
++
++  // A revision that changes and comes back cannot revive an old response.
++  void _invalidatePreview() {
++    _previewRequest++;
++    _shownPreview = null;
++  }
+ 
+   /// Counts the news of the pack, to notice one that came during a read.
+   int _heard = 0;
+@@ -192,10 +208,16 @@
+       case 'open':
+         if (_connection?.pack == draft.pack) gone = null;
+         if (event['revision'] != draft.revision || draft.revision == null) {
++          _invalidatePreview();
+           _stale = true;
+         }
+       case 'pack' when event['pack'] == draft.pack:
++        // The first watch frame can confirm the manifest already read over
++        // HTTP. Every frame still counts for a concurrent manifest read.
+         _heard++;
++        if (draft.revision == null || event['revision'] != draft.revision) {
++          _invalidatePreview();
++        }
+         if (!draft.hear(event)) _stale = true;
+       case 'packs' when gone != null:
+         // It may be back.
+@@ -273,6 +295,7 @@
+   Future<void> _readManifest(PackTransfer transfer) async {
+     final int heard = _heard;
+     _stale = false;
++    _readingManifest++;
+     try {
+       final PackManifest manifest = await transfer.manifest(draft.pack);
+       if (!_open) return;
+@@ -280,6 +303,8 @@
+     } on Object {
+       _stale = true;
+       rethrow;
++    } finally {
++      _readingManifest--;
+     }
+     // The news may be newer than the manifest.
+     if (heard == _heard) return;
+--- /dev/null
++++ b/app/test/applied_preview_test.dart
+@@ -0,0 +1,613 @@
++import 'dart:async';
++import 'dart:convert';
++import 'dart:math' as math;
++import 'dart:typed_data';
++
++import 'package:iris_studio/iris_release.dart';
++import 'package:iris_studio/preview.dart';
++import 'package:iris_studio/region.dart' show RegionVolume;
++import 'package:iris_studio/server/pack_transfer.dart';
++import 'package:iris_studio/server/server_connection.dart';
++import 'package:iris_studio/server/server_follow.dart';
++import 'package:iris_studio/server/server_profiles.dart';
++import 'package:iris_studio/server/transport.dart';
++import 'package:test/test.dart';
++
++import 'server_fake.dart';
++import 'server_follow_test.dart' show Desk, pinePack;
++import 'server_iris.dart' show MemoryIris, hashOf;
++
++const _direct = ServerProfile(
++  fingerprint: fakeFingerprint,
++  serverKey: fakeServerKey,
++  name: 'Studio',
++  directUrl: 'http://127.0.0.1:9799',
++);
++const _path = '/v1/packs/pine-coast/preview';
++const _negative = '-9007199254740993';
++const _maximum = '9223372036854775807';
++
++// Same full-height narrow/wide records as StudioChunkWireSmoke. Write the
++// seed as two words so the fixture builder also avoids JS numeric rounding.
++Uint8List _dump({
++  String dimension = 'pine-coast',
++  String seed = _negative,
++  int height = 2,
++  int blocks = 2,
++  int biomes = 1,
++  int x = -37,
++  int z = 91,
++}) {
++  final out = BytesBuilder(copy: false);
++  void integer(int value) =>
++      out.add((ByteData(4)..setInt32(0, value)).buffer.asUint8List());
++  void key(String key) {
++    final bytes = utf8.encode(key);
++    out.add((ByteData(2)..setUint16(0, bytes.length)).buffer.asUint8List());
++    out.add(bytes);
++  }
++
++  void palette(int count, String Function(int) name) {
++    integer(count);
++    for (int i = 0; i < count; i++) {
++      key(name(i));
++    }
++    final data = ByteData(256 * height * (count > 256 ? 2 : 1));
++    for (int i = 0; i < 256 * height; i++) {
++      if (count > 256) {
++        data.setUint16(i * 2, i % count);
++      } else {
++        data.setUint8(i, i % count);
++      }
++    }
++    out.add(data.buffer.asUint8List());
++  }
++
++  out.add(ascii.encode('IRISDUMP'));
++  integer(1);
++  key(dimension);
++  final long = BigInt.parse(seed);
++  integer((long >> 32).toInt());
++  integer(long.toSigned(32).toInt());
++  integer(-64);
++  integer(height);
++  out.addByte(1);
++  integer(x);
++  integer(z);
++  palette(blocks, (i) => 'mod:beam[axis=x,variant=$i]');
++  palette(biomes, (i) => 'iris:biomes/test_${(i * 7) % biomes}');
++  out.addByte(0);
++  return out.takeBytes();
++}
++
++typedef _Answer = FutureOr<ApiResponse> Function(Map<String, Object> body);
++
++Future<Desk> _open(_Answer answer, {ServerProfile profile = _direct}) async {
++  final iris = MemoryIris({'pine-coast': pinePack()});
++  final original = iris.network.handler;
++  iris.network.handler = (request) async {
++    if (request.path == _path) {
++      expect(request.method, 'POST');
++      expect(request.counted, isFalse);
++      expect(request.headers, {'Authorization': 'Bearer $liveToken'});
++      final body = request.body! as Map<String, Object>;
++      expect(body.keys, unorderedEquals(['revision', 'x', 'z', 'at']));
++      expect(body['revision'], iris.revision('pine-coast'));
++      expect((body['x'], body['z']), (-37, 91));
++      return answer(body);
++    }
++    final response = await original(request);
++    if (request.path == '/v1/hello') {
++      // MemoryIris otherwise reports the upstream fixture's release.
++      (response.body! as Map<String, Object?>)['iris'] = irisVersion;
++    }
++    return response;
++  };
++  final desk = Desk(iris: iris, profile: profile);
++  await desk.ready();
++  return desk;
++}
++
++ApiResponse _piece(
++  Map<String, Object> body,
++  Uint8List raw, {
++  int limit = PackTransfer.pieceBytes,
++  Map<String, Object> replace = const {},
++}) {
++  final at = body['at']! as int;
++  return ApiResponse(200, <String, Object>{
++    ...body,
++    'pack': 'pine-coast',
++    'seed': _negative,
++    'bytes': raw.length,
++    'sha256': hashOf(raw),
++    'volume': base64Encode(raw.sublist(at, math.min(at + limit, raw.length))),
++    ...replace,
++  });
++}
++
++Future<AppliedChunk> _load(Desk desk, {bool Function()? wanted}) =>
++    desk.follow.generatePreview(-37, 91, wanted: wanted ?? () => true);
++
++ApiResponse _error(int status, String code) => ApiResponse(status, {
++  'error': {'code': code, 'message': 'Never echo this response'},
++});
++
++void main() {
++  for (final (seed, blocks, biomes, digest) in [
++    (
++      _negative,
++      256,
++      257,
++      'ad5079e2d8d899b0f7fae98520e461c534925294ded5a90d6c51f5343fd457aa',
++    ),
++    (
++      _maximum,
++      257,
++      256,
++      'cc0f9ea30661ff703e65c25e4077a3f2cd2d3765fd9a30d07ecf5f52348fbf49',
++    ),
++  ]) {
++    test('Java wire reference $blocks blocks / $biomes biomes', () {
++      final raw = _dump(
++        dimension: 'overworld',
++        height: 1088,
++        blocks: blocks,
++        biomes: biomes,
++        seed: seed,
++      );
++      expect(hashOf(raw), digest);
++      final chunk = Chunk.read(raw, requireBiomes: true);
++      expect(chunk.seed, seed);
++      expect(
++        (chunk.x, chunk.z, chunk.minY, chunk.height),
++        (-37, 91, -64, 1088),
++      );
++      for (final index in [0, 255, 256, 1088, 256 * 1088 - 1]) {
++        expect(
++          chunk.block(index ~/ 1088, index % 1088),
++          'mod:beam[axis=x,variant=${index % blocks}]',
++        );
++      }
++    });
++  }
++
++  void announce(Desk desk) {
++    desk.iris.network.lastStream.emit(<String, Object?>{
++      'type': 'pack',
++      'pack': 'pine-coast',
++      'revision': desk.follow.draft.revision!,
++    });
++  }
++
++  test(
++    'first watch frame matching HTTP during a 202 wait keeps the retry',
++    () async {
++      late final Desk desk;
++      final requests = <Map<String, Object>>[];
++      final announced = Completer<void>();
++      desk = await _open((body) {
++        requests.add(body);
++        if (requests.length == 1) {
++          // The 202 resolves in microtasks. Queue the frame before the paired
++          // hub's next timer turn (its accelerated askAgain delay).
++          Timer.run(() {
++            announce(desk);
++            announced.complete();
++          });
++          return const ApiResponse(202, {'working': true});
++        }
++        expect(announced.isCompleted, isTrue);
++        return _piece(body, _dump());
++      });
++      final result = await _load(desk);
++      expect(requests, [requests.first, requests.first]);
++      expect(requests.first['at'], 0);
++      expect(desk.iris.network.opened, [ConnectionPath.direct]);
++      desk.follow.showPreview(result);
++      expect(desk.follow.appliedChunk, same(result));
++    },
++  );
++
++  test(
++    'first watch frame matching HTTP keeps the displayed chunk and caption',
++    () async {
++      final desk = await _open((body) => _piece(body, _dump()));
++      final result = await _load(desk);
++      desk.follow.showPreview(result);
++      final revision = desk.follow.draft.revision!;
++      expect(desk.follow.appliedChunk, same(result));
++      final before = desk.side.changes;
++      announce(desk);
++      await desk.until(() => desk.side.changes > before);
++      final shown = desk.follow.appliedChunk;
++      expect(shown, same(result));
++      final chunk = shown!.chunk;
++      expect(
++        (shown.revision.substring(0, 12), chunk.x, chunk.z, chunk.seed),
++        (revision.substring(0, 12), -37, 91, _negative),
++      );
++      expect(
++        desk.iris.network.sent.where((r) => r.$2.path == _path),
++        hasLength(1),
++      );
++    },
++  );
++
++  test(
++    'an equal frame during a manifest read still requires another read',
++    () async {
++      final desk = await _open((_) => _error(409, 'stale-revision'));
++      final gate = Completer<void>();
++      var reads = 0;
++      desk.iris.network.gate = (_, request) async {
++        if (request.path == '/v1/packs/pine-coast' && ++reads == 1) {
++          await gate.future;
++        }
++      };
++      await expectLater(_load(desk), throwsFormatException);
++      await desk.until(() => reads == 1);
++      expect(desk.follow.previewProblem, isNotNull);
++      announce(desk);
++      gate.complete();
++      await desk.until(() => reads >= 2 && desk.follow.previewProblem == null);
++    },
++  );
++
++  for (final change in [
++    'revision round trip',
++    'unknown delta',
++    'new session',
++  ]) {
++    test(
++      'same revision after $change cannot revive a pending preview',
++      () async {
++        final started = Completer<void>();
++        final finish = Completer<void>();
++        final desk = await _open((body) async {
++          started.complete();
++          await finish.future;
++          return _piece(body, _dump());
++        });
++        final revision = desk.follow.draft.revision;
++        final files = desk.side.files;
++        final pending = expectLater(_load(desk), throwsA(isA<NotWanted>()));
++        await started.future;
++        final before = desk.side.changes;
++        switch (change) {
++          case 'revision round trip':
++            const path = 'biomes/plains.json';
++            final original = desk.side.read(path)!;
++            desk.write(path, '{"name":"Temporary"}');
++            expect(desk.follow.draft.revision, isNot(revision));
++            desk.write(path, original);
++          case 'unknown delta':
++            desk.iris.network.lastStream.emit(<String, Object?>{
++              'type': 'pack',
++              'pack': 'pine-coast',
++              'revision': 'a' * 64,
++            });
++            expect(desk.follow.previewProblem, isNotNull);
++          case 'new session':
++            await desk.hub.connection(desk.follow.id).reconnect();
++        }
++        await desk.until(
++          () =>
++              desk.side.changes > before && desk.follow.previewProblem == null,
++        );
++        expect(desk.follow.draft.revision, revision);
++        expect(desk.side.files, same(files));
++        announce(desk);
++        finish.complete();
++        await pending;
++        expect(desk.follow.appliedChunk, isNull);
++      },
++    );
++  }
++
++  test(
++    'same revision cannot restore a superseded result on delivery',
++    () async {
++      final desk = await _open((body) => _piece(body, _dump()));
++      final old = await _load(desk);
++      final current = await _load(desk);
++      expect(desk.follow.showPreview(current), isTrue);
++      announce(desk);
++      expect(desk.follow.showPreview(old), isFalse);
++      expect(desk.follow.appliedChunk, same(current));
++      desk.write('biomes/plains.json', '{"name":"Temporary"}');
++      desk.write('biomes/plains.json', desk.side.read('biomes/plains.json'));
++      expect(desk.follow.draft.revision, current.revision);
++      expect(desk.follow.previewProblem, isNull);
++      expect(desk.follow.showPreview(current), isFalse);
++      expect(desk.follow.appliedChunk, isNull);
++    },
++  );
++
++  test(
++    'one pairing, working poll, busy retry, then two separately padded pieces',
++    () async {
++      final raw = _dump(height: 1088, blocks: 257, biomes: 256);
++      final offsets = <int>[];
++      final desk = await _open((body) {
++        offsets.add(body['at']! as int);
++        if (offsets.length == 1) {
++          return const ApiResponse(202, {'working': true});
++        }
++        if (offsets.length == 2) return _error(503, 'busy');
++        return _piece(body, raw);
++      });
++      final result = await _load(desk);
++      expect(offsets, [0, 0, 0, PackTransfer.pieceBytes]);
++      expect(result.chunk.seed, _negative);
++      expect(result.chunk.block(0, 256), 'mod:beam[axis=x,variant=256]');
++      final area = RegionVolume.chunk(result.chunk);
++      expect(
++        (area.startX, area.startZ, area.limits.y),
++        (-592, 1456, (-64, 1023)),
++      );
++      expect(area.block(0, 0, 192), 'mod:beam[axis=x,variant=256]');
++      expect(area.block(3, 11, 1023), result.chunk.block(3 * 16 + 11, 1087));
++      expect(result.revision, desk.follow.draft.revision);
++      desk.follow.showPreview(result);
++      expect(desk.follow.appliedChunk, same(result));
++      desk.side.edit('biomes/plains.json', '{"name":"Edited"}');
++      expect(desk.follow.appliedChunk, isNull);
++      expect(desk.follow.previewProblem, contains('Apply'));
++      await expectLater(_load(desk), throwsA(isA<NotWanted>()));
++      desk.follow.follow(Duration.zero);
++      await desk.until(() => desk.follow.ready);
++      await expectLater(_load(desk), throwsA(isA<NotWanted>()));
++      expect(offsets, hasLength(4));
++      await desk.follow.apply();
++      await desk.until(() => desk.follow.previewProblem == null);
++      expect((await _load(desk)).revision, isNot(result.revision));
++      desk.follow.showPreview(result);
++      expect(desk.follow.appliedChunk, isNull);
++    },
++  );
++
++  test('expired piece restarts once at zero with no leftover bytes', () async {
++    final raw = _dump();
++    final offsets = <int>[];
++    final desk = await _open((body) {
++      offsets.add(body['at']! as int);
++      if (offsets.length == 2) return _error(409, 'preview-expired');
++      return _piece(body, raw, limit: raw.length - 1);
++    });
++    expect((await _load(desk)).chunk.seed, _negative);
++    expect(offsets, [0, raw.length - 1, 0, raw.length - 1]);
++  });
++
++  test(
++    'stale revision refreshes the manifest, failed preview preserves the draft',
++    () async {
++      var stale = true;
++      final desk = await _open(
++        (body) => stale
++            ? _error(409, 'stale-revision')
++            : _error(422, 'preview-unavailable'),
++      );
++      final files = desk.side.files;
++      int reads() => desk.iris.network.sent
++          .where((r) => r.$2.path == '/v1/packs/pine-coast')
++          .length;
++      final before = reads();
++      await expectLater(_load(desk), throwsFormatException);
++      await desk.until(
++        () => reads() > before && desk.follow.previewProblem == null,
++      );
++      stale = false;
++      await expectLater(
++        _load(desk),
++        throwsA(
++          isA<FormatException>().having(
++            (e) => e.message,
++            'safe guidance',
++            allOf(contains('Apply'), isNot(contains('Never echo'))),
++          ),
++        ),
++      );
++      expect(desk.side.files, same(files));
++      expect(desk.follow.online, isTrue);
++      expect(desk.iris.network.opened, [ConnectionPath.direct]);
++    },
++  );
++
++  test(
++    'cancel stops polling and a delayed response cannot replace a newer one',
++    () async {
++      final raw = _dump();
++      final delayed = Completer<ApiResponse>();
++      var calls = 0;
++      bool wanted = true;
++      final desk = await _open((body) {
++        if (++calls == 1) {
++          wanted = false;
++          return const ApiResponse(202, {'working': true});
++        }
++        if (calls == 2) return delayed.future;
++        return _piece(body, raw);
++      });
++      await expectLater(
++        _load(desk, wanted: () => wanted),
++        throwsA(isA<NotWanted>()),
++      );
++      expect(calls, 1);
++      final first = _load(desk);
++      await desk.until(() => calls == 2);
++      final second = await _load(desk);
++      desk.follow.showPreview(second);
++      delayed.complete(_error(422, 'preview-unavailable'));
++      await expectLater(first, throwsA(isA<NotWanted>()));
++      expect(desk.follow.appliedChunk, same(second));
++    },
++  );
++
++  test(
++    'cancel while all request slots are taken never sends a preview',
++    () async {
++      final desk = await _open(
++        (_) => fail('queued preview should have been cancelled'),
++      );
++      final connection = desk.hub.connection(desk.follow.id);
++      final gate = Completer<void>();
++      int waiting = 0;
++      desk.iris.network.gate = (_, request) async {
++        if (request.path != '/v1/packs') return;
++        waiting++;
++        await gate.future;
++      };
++      final pending = Future.wait([
++        for (int i = 0; i < maxRequestsInFlight; i++)
++          connection.request(const ApiRequest('GET', '/v1/packs')),
++      ]);
++      await desk.until(() => waiting == maxRequestsInFlight);
++      bool wanted = true;
++      final check = expectLater(
++        _load(desk, wanted: () => wanted),
++        throwsA(isA<NotWanted>()),
++      );
++      await settle();
++      wanted = false;
++      gate.complete();
++      await pending;
++      await check;
++      expect(desk.iris.network.sent.where((r) => r.$2.path == _path), isEmpty);
++    },
++  );
++
++  test(
++    'a consistent but incorrect digest is rejected even for a valid dump',
++    () async {
++      final desk = await _open(
++        (body) => _piece(body, _dump(), replace: {'sha256': '0' * 64}),
++      );
++      await expectLater(_load(desk), throwsFormatException);
++    },
++  );
++
++  test('only bundled samples can omit the biome tail', () async {
++    final full = _dump(seed: '-9223372036854775808');
++    final chunk = Chunk.read(full);
++    final prefix = full.sublist(0, chunk.start + chunk.height * 256);
++    expect(Chunk.read(prefix).seed, '-9223372036854775808');
++    final desk = await _open(
++      (body) => _piece(body, prefix, replace: {'seed': chunk.seed}),
++    );
++    await expectLater(_load(desk), throwsFormatException);
++  });
++
++  for (final change in ['edit', 'server revision', 'reconnect', 'close']) {
++    test('discard final reply after $change', () async {
++      final waiting = Completer<void>();
++      final finish = Completer<void>();
++      final desk = await _open((body) async {
++        waiting.complete();
++        await finish.future;
++        return _piece(body, _dump());
++      });
++      final result = expectLater(_load(desk), throwsA(isA<NotWanted>()));
++      await waiting.future;
++      switch (change) {
++        case 'edit':
++          desk.side.edit('biomes/plains.json', '{"name":"Local"}');
++        case 'server revision':
++          desk.write('biomes/plains.json', '{"name":"Server"}');
++        case 'reconnect':
++          await desk.hub.connection(desk.follow.id).reconnect();
++        case 'close':
++          await desk.follow.stop();
++      }
++      finish.complete();
++      await result;
++      expect(desk.follow.appliedChunk, isNull);
++    });
++  }
++
++  for (final profile in [
++    relayOnly,
++    const ServerProfile(
++      fingerprint: fakeFingerprint,
++      serverKey: fakeServerKey,
++      name: 'Remote',
++      directUrl: 'https://example.org',
++    ),
++  ]) {
++    test(
++      'no preview sent to ${profile.name} via ${profile.directUrl ?? "relay"}',
++      () async {
++        final desk = await _open(
++          (_) => fail('unexpected preview'),
++          profile: profile,
++        );
++        final connection = desk.hub.connection(desk.follow.id);
++        connection.updateProfile(_direct);
++        expect(connection.loopbackSession, isNull);
++        await expectLater(_load(desk), throwsA(isA<NotWanted>()));
++        expect(
++          desk.iris.network.sent.where((r) => r.$2.path == _path),
++          isEmpty,
++        );
++      },
++    );
++  }
++
++  test(
++    'reject out of bounds, truncated, wrong or inconsistent results',
++    () async {
++      final raw = _dump();
++      var bytes = raw;
++      Map<String, Object> replace = {};
++      final desk = await _open(
++        (body) => _piece(
++          body,
++          bytes,
++          limit: 500,
++          replace: body['at'] == 0 ? {} : replace,
++        ),
++      );
++      for (final bad in [-1875001, 1875000]) {
++        await expectLater(
++          desk.follow.generatePreview(bad, 0, wanted: () => true),
++          throwsFormatException,
++        );
++        await expectLater(
++          desk.follow.generatePreview(0, bad, wanted: () => true),
++          throwsFormatException,
++        );
++      }
++      expect(desk.iris.network.sent.where((r) => r.$2.path == _path), isEmpty);
++      for (replace in <Map<String, Object>>[
++        {'pack': 'other'},
++        {'revision': 'a' * 64},
++        {'at': 0},
++        {'x': 37},
++        {'z': -91},
++        {'bytes': raw.length + 1},
++        {'bytes': (8 << 20) + 1},
++        {'sha256': '0' * 64},
++        {'seed': 1},
++        {'seed': _maximum},
++        {'volume': ''},
++        {'volume': 'bad!'},
++        {'volume': base64Encode(raw)},
++      ]) {
++        await expectLater(_load(desk), throwsFormatException);
++      }
++      replace = {};
++      for (bytes in [
++        _dump(seed: _maximum),
++        _dump(x: 37),
++        _dump(z: -91),
++        _dump(dimension: 'wrong'),
++        raw.sublist(0, raw.length - 1),
++        Uint8List.fromList(raw)..[raw.length - 2] = 2,
++        Uint8List.fromList(raw)..last = 1,
++        Uint8List.fromList([...raw, 0]),
++      ]) {
++        await expectLater(_load(desk), throwsFormatException);
++      }
++    },
++  );
++}

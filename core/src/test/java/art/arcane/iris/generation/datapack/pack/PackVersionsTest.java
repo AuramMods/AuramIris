@@ -30,8 +30,16 @@ public final class PackVersionsTest {
     }
 
     @Test
+    public void forge1201UsesFormat15WithoutAcceptingLaterPatches() {
+        assertEquals(PackFormat.of(15), format(" 1.20.1 "));
+        assertThrows(DatapackException.class, () -> format("1.20.2"));
+        assertThrows(DatapackException.class, () -> format("1.20.6"));
+        assertThrows(DatapackException.class, () -> format("1.20.1-forge"));
+    }
+
+    @Test
     public void otherVersionsAreRefused() {
-        for (String version : new String[]{"1.20.1", "26.5", "27.1", "2.1", "1.2"}) {
+        for (String version : new String[]{"1.19.4", "26.5", "27.1", "2.1", "1.2"}) {
             String message = assertThrows(version, DatapackException.class, () -> format(version)).getMessage();
             assertTrue(message, message.contains(version) && message.contains("1.21.1"));
         }

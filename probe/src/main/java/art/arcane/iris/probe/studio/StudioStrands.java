@@ -18,6 +18,7 @@
 
 package art.arcane.iris.probe.studio;
 
+import art.arcane.iris.spi.IrisPlatforms;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -29,13 +30,9 @@ import java.util.List;
 
 /** What Iris hangs on a small object for every kind of strand and of block that carries it. */
 final class StudioStrands {
-    private static final List<String> HANGING = List.of("vine", "glow_lichen", "ladder", "weeping_vines", "cave_vines[berries=true]",
-            "pale_hanging_moss", "lantern", "iron_chain");
     private static final List<String> CLIMBING = List.of("vine", "glow_lichen", "ladder");
     private static final List<String> CAPS = List.of("oak_leaves", "oak_slab", "glass");
     private static final List<String> FASTENED = List.of("vine", "ladder", "torch", "lantern", "candle", "sea_lantern", "stone_button");
-    private static final List<String> CARRIERS = List.of("glowstone", "stone_brick_stairs", "stone_brick_stairs[half=top,facing=east]",
-            "oak_slab[type=top]", "oak_slab[type=double]", "iron_chain", "iron_chain[axis=x]", "lightning_rod[facing=up]", "campfire", "oak_leaves");
     private static final int[] LENGTHS = {1, 4};
 
     private StudioStrands() {
@@ -43,7 +40,15 @@ final class StudioStrands {
 
     static JsonArray golden(Path folder) throws IOException {
         List<JsonObject> recipes = new ArrayList<>();
-        for (String block : HANGING) {
+        var registry = IrisPlatforms.get().registries();
+        String chain = registry.blockOrNull("minecraft:iron_chain") == null ? "chain" : "iron_chain";
+        List<String> carriers = List.of("glowstone", "stone_brick_stairs", "stone_brick_stairs[half=top,facing=east]",
+                "oak_slab[type=top]", "oak_slab[type=double]", chain, chain + "[axis=x]", "lightning_rod[facing=up]", "campfire", "oak_leaves");
+        for (String block : List.of("vine", "glow_lichen", "ladder", "weeping_vines", "cave_vines[berries=true]",
+                "pale_hanging_moss", "lantern", chain)) {
+            if (block.equals("pale_hanging_moss") && registry.blockOrNull("minecraft:pale_hanging_moss") == null) {
+                continue;
+            }
             for (int length : LENGTHS) {
                 recipes.add(recipe("stone", block, "SIDE", "cap", length));
                 recipes.add(recipe("stone", block, "SIDE", "post", length));
@@ -61,7 +66,7 @@ final class StudioStrands {
             }
         }
         for (String block : FASTENED) {
-            for (String carrier : CARRIERS) {
+            for (String carrier : carriers) {
                 for (String at : List.of("ABOVE", "BELOW", "SIDE")) {
                     recipes.add(recipe(carrier, block, at, "cap", 1));
                 }

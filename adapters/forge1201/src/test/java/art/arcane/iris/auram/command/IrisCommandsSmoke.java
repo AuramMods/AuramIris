@@ -35,14 +35,28 @@ public final class IrisCommandsSmoke {
             replies.clear();
             dispatcher.execute(command, source);
             String help = String.join("\n", replies);
-            require(help.contains("/iris status") && help.contains("/iris here"), "missing help");
+            require(help.contains("/iris status") && help.contains("/iris here") && help.contains("/iris studio export"),
+                    "missing help");
         }
         require(dispatcher.parse("iris status", source).getContext().getCommand() != null, "status denied");
         require(dispatcher.parse("iris here 10 20", source).getReader().canRead(), "accepted remote position");
         replies.clear();
         dispatcher.execute("iris here", source);
         require(String.join("", replies).contains("requires a player"), "console was sampled");
+        for (String command : new String[]{"iris studio", "iris studio open", "iris studio status",
+                "iris studio stop", "iris studio export", "iris studio preview -17 23", "iris studio preview 0 -1"}) {
+            replies.clear();
+            require(dispatcher.execute(command, source) == 0, "console admitted to Studio");
+            require(String.join("", replies).contains("local owner"), "missing owner explanation");
+        }
+        for (String command : new String[]{"iris studio preview -3", "iris studio preview 1875000 0",
+                "iris studio preview 1 -1875001", "iris studio open extra", "iris studio export someone"}) {
+            var parsed = dispatcher.parse(command, source);
+            require(parsed.getReader().canRead() || parsed.getContext().getCommand() == null, "invalid Studio syntax");
+        }
         require(!IrisPlatforms.isBound(), "commands started Iris");
+        StudioLifecycleSmoke.main(args);
+        StudioExportGuardSmoke.main(args);
 
         for (int y : new int[]{62, 180}) {
             String dry = IrisCommands.rawTerrain(TerrainColumn.pack(y, false));

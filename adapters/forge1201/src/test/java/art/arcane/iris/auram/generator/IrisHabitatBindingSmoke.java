@@ -5,11 +5,8 @@ import art.arcane.iris.auram.engine.AuramEngineSmoke;
 import art.arcane.iris.auram.engine.RelicPlanner;
 import art.arcane.iris.auram.objects.Habitat;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.Lifecycle;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Comparator;
 import java.util.List;
@@ -57,7 +54,7 @@ public final class IrisHabitatBindingSmoke {
         try (old; var explicit = codec.parse(nativeOps, zero).result().orElseThrow();
              var absent = old.apply(base); var off = explicit.apply(base)) {
             for (var disabled : List.of(absent, off)) {
-                require(disabled.irisHabitatVersion() == 0 && !disabled.irisHabitatsEnabled()
+                require(!disabled.irisPackSelected() && disabled.irisHabitatVersion() == 0 && !disabled.irisHabitatsEnabled()
                         && disabled.apply(1L) == base.getBiomeSource(), "legacy opt-in");
                 require(codec.encodeStart(nativeOps, disabled).result().orElseThrow().equals(legacy),
                         "changed disabled save");
@@ -84,7 +81,7 @@ public final class IrisHabitatBindingSmoke {
              var v1 = selected.apply(base)) {
             require(selected.irisHabitatVersion() == 0 && selected.apply(1L) == selected.getBiomeSource(),
                     "activated decoded v1");
-            require(v1.irisHabitatVersion() == 1 && v1.irisHabitatsEnabled(), "lost v1 selection");
+            require(!v1.irisPackSelected() && v1.irisHabitatVersion() == 1 && v1.irisHabitatsEnabled(), "lost v1 selection");
             var first = v1.apply(104729L);
             require(first instanceof IrisBiomeSource && List.copyOf(first.possibleBiomes()).equals(
                     List.of(plains, original.plains(), original.osaka(), original.calcite())), "changed v1 roster");
@@ -98,7 +95,11 @@ public final class IrisHabitatBindingSmoke {
         }
 
         var expected = IrisBiomeSource.Habitats.resolve(biomes.createRegistrationLookup(), 2);
-        var preset = codec.parse(RegistryOps.create(JsonOps.INSTANCE, registries), presetMarker()).result().orElseThrow();
+        // This is the saved pilot v2 selection. The current preset selects the authored Overworld.
+        var pilot = new JsonObject();
+        pilot.addProperty("dimension", "auram");
+        pilot.addProperty("habitat_version", 2);
+        var preset = codec.parse(RegistryOps.create(JsonOps.INSTANCE, registries), pilot).result().orElseThrow();
         require(preset.irisHabitatVersion() == 0 && !preset.irisHabitatsEnabled()
                 && preset.apply(1L) == preset.getBiomeSource(), "activated decoded preset");
         marker.putInt("habitat_version", 2);
@@ -106,7 +107,7 @@ public final class IrisHabitatBindingSmoke {
 
         var live = preset.apply(base);
         preset.close();
-        require(live.irisHabitatVersion() == 2 && live.irisHabitatsEnabled()
+        require(!live.irisPackSelected() && live.irisHabitatVersion() == 2 && live.irisHabitatsEnabled()
                 && live.getBiomeSource() == base.getBiomeSource()
                 && live.generatorSettings() == base.generatorSettings(), "changed native bake inputs");
         // Simulate startup replacing the source after bake, followed by Terrain installing the returned view.
@@ -159,6 +160,7 @@ public final class IrisHabitatBindingSmoke {
         checkNoRelics(live);
         require(codec.encodeStart(ops, live).result().orElseThrow().equals(marker), "lost selection on close");
         System.out.println("PASS Iris markers 0/1/2, native bake, late binding, nine signed witnesses, camp and shutdown");
+        IrisPackSelectionSmoke.run(vanilla);
     }
 
     private static void checkNoRelics(IrisChunkGenerator generator) {
@@ -200,17 +202,6 @@ public final class IrisHabitatBindingSmoke {
                         && latest.getNoiseBiome(x, y - 2, z, climate) == target
                         && latest.getNoiseBiome(x, y - 3, z, climate) == host, "changed v2 witness or depth " + point);
             }
-        }
-    }
-
-    private static JsonObject presetMarker() throws Exception {
-        String path = "/data/irisworldgen/worldgen/world_preset/auram.json";
-        try (var input = IrisHabitatBindingSmoke.class.getResourceAsStream(path);
-             var reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-            var dimensions = JsonParser.parseReader(reader).getAsJsonObject().getAsJsonObject("dimensions");
-            var generator = dimensions.getAsJsonObject("minecraft:overworld").getAsJsonObject("generator");
-            require(generator.get("type").getAsString().equals("irisworldgen:iris"), "wrong preset generator");
-            return generator;
         }
     }
 

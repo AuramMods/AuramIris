@@ -4,6 +4,7 @@ import art.arcane.iris.generation.cache.HeapBytes;
 import art.arcane.iris.generation.memory.CacheMeter;
 import art.arcane.iris.generation.memory.ChunksInFlight;
 import art.arcane.iris.generation.memory.MemoryBudget;
+import art.arcane.iris.generation.runtime.PreviewWork;
 
 import java.util.Arrays;
 import java.util.Objects;
@@ -25,6 +26,7 @@ public final class HeightLattice {
     private static final Tile[] NO_TILES = new Tile[0];
 
     private final HydrologyTerrainSource source;
+    private final PreviewWork previewWork;
     private final int cell;
     private final boolean baseOnly;
     private final int tileShift;
@@ -54,6 +56,7 @@ public final class HeightLattice {
             throw new IllegalArgumentException("Invalid lattice cell=" + cell);
         }
         this.source = Objects.requireNonNull(source, "source");
+        this.previewWork = source.previewWork();
         this.cell = cell;
         this.baseOnly = baseOnly;
         this.tileShift = tileShift;
@@ -68,6 +71,10 @@ public final class HeightLattice {
         this.meter = new CacheMeter();
         this.participant = new Participant((columns == null ? "Hydrology column lattice " : "Hydrology lattice ") + cell);
         budget.register(participant);
+    }
+
+    public void checkStopped() {
+        if (previewWork != null) previewWork.check();
     }
 
     public int cell() {
@@ -125,6 +132,8 @@ public final class HeightLattice {
         int[] open = null;
         int remaining = count;
         while (remaining > 0) {
+            // No tile marks have been claimed yet for this pass.
+            checkStopped();
             open = pass.run(open, remaining);
             remaining = open == null ? 0 : open.length;
         }
@@ -199,11 +208,13 @@ public final class HeightLattice {
         return mixed ^ (mixed >>> 31);
     }
 
-    private static boolean await(CompletableFuture<Void> batch) {
+    private boolean await(CompletableFuture<Void> batch) {
         if (!batch.isDone()) {
             try {
+                if (previewWork != null) previewWork.beforeGet(batch);
                 batch.get();
             } catch (ExecutionException | CancellationException failure) {
+                checkStopped();
                 return false;
             } catch (InterruptedException interruption) {
                 Thread.currentThread().interrupt();
@@ -291,7 +302,9 @@ public final class HeightLattice {
                 }
                 HydrologySampleBuffer samples = new HydrologySampleBuffer(claimed);
                 long started = System.nanoTime();
+                checkStopped();
                 source.sample(xs, zs, samples, baseOnly);
+                checkStopped();
                 meter.misses(claimed, System.nanoTime() - started);
                 for (int position = 0; position < claimed; position++) {
                     Tile tile = claimedTile[position];

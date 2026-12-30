@@ -7,7 +7,6 @@ import art.arcane.iris.world.lifecycle.BukkitWorldConfiguration.IrisGeneratorBin
 import art.arcane.iris.pack.validation.ContentGate;
 import art.arcane.iris.pack.loading.IrisData;
 import art.arcane.iris.pack.loading.ResourceLoader;
-import art.arcane.iris.pack.datapack.DataVersion;
 import art.arcane.iris.pack.datapack.IDataFixer;
 import art.arcane.iris.pack.AtomicDirectoryPublisher;
 import art.arcane.iris.pack.PackDirectoryResolver;
@@ -403,8 +402,8 @@ public final class IrisDatapackCompiler {
                 BuildConstants.COMMIT,
                 BuildConstants.MINECRAFT_VERSION,
                 requiredFixer.getClass().getName(),
-                Integer.toString(DataVersion.minSupportedPackFormat()),
-                Integer.toString(DataVersion.getLatest().getPackFormat()));
+                Integer.toString(requiredFixer.packLayout().minFormat),
+                Integer.toString(requiredFixer.packLayout().maxFormat));
     }
 
     /** @param items whether the game has an item */
@@ -1053,6 +1052,10 @@ public final class IrisDatapackCompiler {
             values.updateAndGet(0, current -> Math.min(current, dimension.getMinHeight()));
             values.updateAndGet(1, current -> Math.max(current, dimension.getMaxHeight()));
             values.updateAndGet(2, current -> Math.max(current, dimension.getLogicalHeight()));
+        }
+
+        public IDataFixer.PackLayout packLayout() {
+            return fixer.packLayout();
         }
 
         public String[] jsonStrings() {

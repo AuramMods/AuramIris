@@ -111,6 +111,8 @@ public class IrisEngine implements Engine {
     private final AtomicLong lastGPS;
     private final EngineTarget target;
     private final InitializationMode initializationMode;
+    @Getter(AccessLevel.NONE)
+    final PreviewWork previewWork;
     private final Path initialMantleStorageDirectory;
     private final GenerationKernelRegistry.Version initialKernelVersion;
     private final TransitionGenerationPlan initialTransitionPlan;
@@ -250,6 +252,7 @@ public class IrisEngine implements Engine {
         EngineTarget requiredTarget = Objects.requireNonNull(target, "engine target");
         InitializationMode requiredMode = Objects.requireNonNull(initializationMode, "initialization mode");
         this.initializationMode = requiredMode;
+        this.previewWork = requiredMode == InitializationMode.PREVIEW ? new PreviewWork() : null;
         this.studio = requiredMode.studio();
         this.target = requiredTarget;
         this.publishedTarget = requiredTarget;
@@ -561,6 +564,7 @@ public class IrisEngine implements Engine {
 
     @Override
     public void generateMatter(int x, int z, boolean multicore, ChunkContext context) {
+        if (previewWork != null) previewWork.check();
         awaitGenerationCacheWarm();
         try (GenerationHistoryRuntimeRouter.CoordinateScope historyScope =
                      openGenerationHistoryCoordinateScope(x << 4, z << 4);
@@ -576,7 +580,9 @@ public class IrisEngine implements Engine {
                         + context.getGenerationSessionId() + " instead of " + lease.sessionId() + ".");
             }
             activeComplex.prepareGenerationWater(x, z);
+            if (previewWork != null) previewWork.check();
             getMantle().generateMatter(x, z, multicore, context);
+            if (previewWork != null) previewWork.check();
         } catch (GenerationSessionException | IOException e) {
             throw new IllegalStateException("Matter generation was rejected by the Iris lifecycle.", e);
         }
@@ -1068,6 +1074,18 @@ public class IrisEngine implements Engine {
     @Override
     public boolean isStudio() {
         return studio;
+    }
+
+    /** Irreversible signal only. The owner still drains generation and calls close. */
+    public void requestPreviewStop() {
+        if (previewWork != null) {
+            previewWork.requestStop();
+        }
+    }
+
+    /** Null for all persistent worlds, including live Studio worlds. */
+    public PreviewWork previewWork() {
+        return previewWork;
     }
 
     @Override
@@ -1722,6 +1740,7 @@ public class IrisEngine implements Engine {
     }
 
     private <T> T generateChunk(int x, int z, ChunkWork<T> work) throws WrongEngineBroException {
+        if (previewWork != null) previewWork.check();
         awaitGenerationCacheWarm();
         if (platformHooks.shouldRefuseGeneration(this)) {
             refuseMaintenanceGeneration(x >> 4, z >> 4);
@@ -1731,10 +1750,23 @@ public class IrisEngine implements Engine {
                      openGenerationHistoryCoordinateScope(x, z);
              GenerationSessionLease lease = acquireGenerationLease("chunk_generate");
              IrisContext.Scope generationScope = IrisContext.open(this, lease.sessionId(), null)) {
-            return work.generate(lease.sessionId());
+            if (previewWork != null) previewWork.check();
+            T result = work.generate(lease.sessionId());
+            if (previewWork != null) previewWork.check();
+            return result;
         } catch (GenerationSessionException | GenerationStoppedException e) {
             throw e;
         } catch (Throwable e) {
+            // A parallel component may have carried the stop through a completion wrapper.
+            if (previewWork != null && previewWork.stopped()) {
+                Throwable cause = e;
+                while (cause instanceof CompletionException && cause.getCause() != null) {
+                    cause = cause.getCause();
+                }
+                if (cause instanceof GenerationStoppedException stopped) {
+                    throw stopped;
+                }
+            }
             fail("Failed to generate " + x + ", " + z, e);
             if (e instanceof WrongEngineBroException wrongEngine) {
                 throw wrongEngine;

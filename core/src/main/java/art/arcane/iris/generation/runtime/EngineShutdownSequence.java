@@ -77,7 +77,10 @@ final class EngineShutdownSequence {
         if (!engine.beginShutdown()) {
             return;
         }
-        Throwable routerFailure = runCleanup(null, engine::drainNativeStructureBootstrap);
+        Throwable routerFailure = drainPreview();
+        if (routerFailure == null) {
+            routerFailure = runCleanup(null, engine::drainNativeStructureBootstrap);
+        }
         if (routerFailure == null) {
             routerFailure = stopWorldManager();
         }
@@ -194,6 +197,11 @@ final class EngineShutdownSequence {
         }
     }
 
+    private Throwable drainPreview() {
+        return engine.previewWork == null ? null : runCleanup(null,
+                () -> engine.previewWork.awaitQuiescence(IrisEngine.SESSION_DRAIN_TIMEOUT_MILLIS));
+    }
+
     private Throwable releaseGenerationAdmissions(Throwable failure) {
         Iterator<GenerationAdmission.RuntimeLease> admissions = generationAdmissions.iterator();
         while (admissions.hasNext()) {
@@ -227,7 +235,8 @@ final class EngineShutdownSequence {
         engine.backgroundTasks.closeBackgroundTaskAdmission();
         EngineTickRegistry.unregisterTicking(engine);
         engine.lifecycleState = LifecycleState.FAILED;
-        Throwable cleanupFailure = null;
+        Throwable cleanupFailure = drainPreview();
+        boolean previewDrained = cleanupFailure == null;
         boolean sessionsDrained = true;
         try {
             engine.getGenerationSessions().sealAndAwait("failed initialization", 0L, true);
@@ -238,7 +247,7 @@ final class EngineShutdownSequence {
         engine.backgroundTasks.cancelBackgroundTasks("failed initialization");
         BackgroundTaskDrain backgroundDrain = engine.backgroundTasks.drainBackgroundTasks("failed initialization");
         cleanupFailure = appendFailure(cleanupFailure, backgroundDrain.failure());
-        if (!sessionsDrained || !backgroundDrain.allowsResourceRelease()) {
+        if (!previewDrained || !sessionsDrained || !backgroundDrain.allowsResourceRelease()) {
             if (!backgroundDrain.allowsResourceRelease()) {
                 cleanupFailure = appendFailure(cleanupFailure,
                         new IllegalStateException("Iris background tasks remain active after failed initialization."));

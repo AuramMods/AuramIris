@@ -70,7 +70,6 @@ import art.arcane.iris.pack.loading.IrisData;
 import art.arcane.iris.spi.IrisLogging;
 import art.arcane.iris.spi.PlatformGenerationRegistry;
 import art.arcane.iris.pack.loading.IrisRegistrant;
-import art.arcane.iris.pack.datapack.DataVersion;
 import art.arcane.iris.pack.datapack.IDataFixer;
 import art.arcane.iris.pack.datapack.IDataFixer.Dimension;
 import art.arcane.volmlib.util.cache.AtomicCache;
@@ -1357,13 +1356,17 @@ public class IrisDimension extends IrisRegistrant implements CaveHost {
             write(datapackRoot, "the_end", jsonStrings[2], adjustVanillaHeight);
         }
 
-        // Ranged formats spanning every supported runtime (26.1.2 = 101, 26.2 = 107). The bootstrap
-        // provisioner stages this datapack before the server (and INMS) exists, so the runtime
-        // version cannot be resolved there; a range keeps the emitted bytes identical on both
-        // install paths and both Paper versions parse ranged min_format/max_format.
-        int minFormat = DataVersion.minSupportedPackFormat();
-        int maxFormat = DataVersion.getLatest().getPackFormat();
-        String raw = """
+        // Minecraft 1.20.1 reads only pack_format. Newer bootstrap and runtime installs share a range.
+        int minFormat = height.packLayout().minFormat;
+        int maxFormat = height.packLayout().maxFormat;
+        String raw = minFormat == maxFormat ? """
+                        {
+                            "pack": {
+                                "description": "Iris Data Pack. This pack contains all installed Iris Packs' resources.",
+                                "pack_format": %d
+                            }
+                        }
+                        """.formatted(maxFormat) : """
                         {
                             "pack": {
                                 "description": "Iris Data Pack. This pack contains all installed Iris Packs' resources.",

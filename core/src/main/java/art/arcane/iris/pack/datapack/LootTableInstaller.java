@@ -33,7 +33,7 @@ import java.util.function.Predicate;
 
 /** Puts the loot tables of a pack into the datapack, where containers find them by key. */
 public final class LootTableInstaller {
-    private static final Path FOLDER = Path.of("data", "iris", "loot_table");
+    private static final Path NAMESPACE = Path.of("data", "iris");
 
     private LootTableInstaller() {
     }
@@ -45,6 +45,7 @@ public final class LootTableInstaller {
         if (keys == null) {
             return;
         }
+        Path folder = NAMESPACE.resolve(fixer.packLayout().lootDirectory);
         for (String key : keys) {
             IrisLootTable table = data.getLootLoader().load(key);
             if (table == null || table.isCompatExcluded()) {
@@ -54,7 +55,7 @@ public final class LootTableInstaller {
             String json = MinecraftLootTable.obstacle(table, items) == null
                     ? fixer.fixLootTable(MinecraftLootTable.write(table, items)).toString() : null;
             for (File root : datapackRoots) {
-                Path output = output(root.toPath(), id);
+                Path output = root.toPath().resolve(folder).resolve(id.substring(id.indexOf(':') + 1) + ".json");
                 if (json == null) {
                     Files.deleteIfExists(output);
                     continue;
@@ -67,10 +68,11 @@ public final class LootTableInstaller {
 
     /** @param file a path inside a datapack */
     public static boolean isLootTable(Path file) {
-        return file.startsWith(FOLDER);
-    }
-
-    private static Path output(Path datapackRoot, String id) {
-        return datapackRoot.resolve(FOLDER).resolve(id.substring(id.indexOf(':') + 1) + ".json");
+        for (IDataFixer.PackLayout layout : IDataFixer.PackLayout.values()) {
+            if (file.startsWith(NAMESPACE.resolve(layout.lootDirectory))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

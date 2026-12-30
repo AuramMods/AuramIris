@@ -18,6 +18,7 @@
 
 package art.arcane.iris.studio.map;
 
+import art.arcane.iris.BuildConstants;
 import art.arcane.iris.probe.BlockTable;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -50,7 +51,7 @@ public final class StudioShapes {
     private static final double PRECISION = 1e5D;
     /** One block of every way a blockstate turns or puts together its models. */
     private static final List<String> COMPARED = List.of("amethyst_cluster", "bell", "campfire", "chest", "cobblestone_wall", "cocoa",
-            "end_rod", "glow_lichen", "grindstone", "hopper", "ice_crystal", "icicle", "iron_chain", "ladder", "lantern", "lever",
+            "end_rod", "glow_lichen", "grindstone", "hopper", "ice_crystal", "icicle", "iron_chain", "chain", "ladder", "lantern", "lever",
             "oak_door", "oak_fence", "oak_log", "oak_sign", "oak_stairs", "oak_trapdoor", "oak_wall_sign", "pointed_dripstone",
             "redstone_wire", "vine", "wall_torch", "white_bed");
 
@@ -63,7 +64,21 @@ public final class StudioShapes {
             if (input == null) {
                 throw new IOException("Missing " + RESOURCE);
             }
-            return input.readAllBytes();
+            byte[] source = input.readAllBytes();
+            if (!BuildConstants.MINECRAFT_VERSION.equals("1.20.1")) {
+                return source;
+            }
+            // Reuse the authored crossed planes with the block and texture names of 1.20.1.
+            JsonObject files = JsonParser.parseString(new String(source, StandardCharsets.UTF_8)).getAsJsonObject();
+            String states = "assets/minecraft/blockstates/";
+            String models = "assets/minecraft/models/block/studio/";
+            JsonObject grass = files.getAsJsonObject(states + "short_grass.json").deepCopy();
+            grass.getAsJsonObject("variants").getAsJsonObject("").addProperty("model", "minecraft:block/studio/grass");
+            files.add(states + "grass.json", grass);
+            JsonObject model = files.getAsJsonObject(models + "short_grass.json").deepCopy();
+            model.getAsJsonObject("textures").addProperty("cross", "minecraft:block/grass");
+            files.add(models + "grass.json", model);
+            return files.toString().getBytes(StandardCharsets.UTF_8);
         }
     }
 
@@ -108,7 +123,7 @@ public final class StudioShapes {
     }
 
     private static int tint(String block, int index, Map<String, String> state) {
-        Optional<BiomeTint> biome = MinecraftBlockTints.biomeTint(block, index);
+        Optional<BiomeTint> biome = MinecraftBlockTints.biomeTint(block.equals("grass") ? "short_grass" : block, index);
         return biome.map(tint -> new MinecraftBiomeColors().vanilla("minecraft:plains").colorAt(tint, 0, 0))
                 .orElseGet(() -> MinecraftBlockTints.fixedTint(block, state, index));
     }
@@ -124,6 +139,9 @@ public final class StudioShapes {
         BlockModelBuilder builder = new BlockModelBuilder(new BlockTextures(new StudioAssets(plainTextures())));
         JsonArray golden = new JsonArray();
         for (String name : COMPARED) {
+            if (!blocks.has(VANILLA + name)) {
+                continue;
+            }
             for (Map<String, String> state : states(blocks, VANILLA + name)) {
                 StringJoiner values = new StringJoiner(",", VANILLA + name + "[", "]");
                 state.forEach((property, value) -> values.add(property + "=" + value));

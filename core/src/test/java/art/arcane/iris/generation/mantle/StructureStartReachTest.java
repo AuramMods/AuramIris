@@ -2,6 +2,7 @@ package art.arcane.iris.generation.mantle;
 
 import art.arcane.iris.generation.biome.IrisBiome;
 import art.arcane.iris.generation.context.ChunkContext;
+import art.arcane.iris.generation.context.GenerationStoppedException;
 import art.arcane.iris.generation.runtime.Engine;
 import art.arcane.iris.generation.runtime.IrisComplex;
 import art.arcane.iris.generation.runtime.SeedManager;
@@ -12,6 +13,7 @@ import art.arcane.iris.pack.loading.IrisData;
 import art.arcane.iris.structure.layout.CaveWorks;
 import art.arcane.iris.structure.layout.IrisDungeonLayout;
 import art.arcane.iris.structure.layout.IrisStructureLayout;
+import art.arcane.iris.structure.layout.LayoutBounds;
 import art.arcane.iris.structure.placement.IrisStructure;
 import art.arcane.iris.structure.placement.IrisStructureAnchorMode;
 import art.arcane.iris.structure.placement.IrisStructurePlacement;
@@ -25,6 +27,7 @@ import art.arcane.volmlib.util.mantle.runtime.Mantle;
 import art.arcane.volmlib.util.mantle.runtime.MantleChunk;
 import art.arcane.volmlib.util.matter.Matter;
 import art.arcane.volmlib.util.stream.ProceduralStream;
+import art.arcane.volmlib.util.structure.StructureTerrainMode;
 import org.junit.ClassRule;
 import org.junit.Test;
 
@@ -35,6 +38,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -160,6 +164,155 @@ public class StructureStartReachTest {
             assertFalse(isTouched(reach, start[0] + 6, start[1]));
             assertTrue(isTouched(reach, start[0] + 1, start[1]));
         }
+    }
+
+    @Test
+    public void aDistantQueryKeepsTheBoundForACloserChunkInEitherOrder() {
+        IrisStructurePlacement placement = town("ruin", 64);
+        int[] start = start(placement, -1, -2);
+        int x = start[0] << 4;
+        int z = start[1] << 4;
+        // The last block of the chunk to the west and north is in reach.
+        ChunkArea bound = ChunkArea.of(new LayoutBounds(x - 1, z - 1, x + 31, z + 31));
+        for (boolean farFirst : List.of(true, false)) {
+            AtomicInteger draws = new AtomicInteger();
+            AtomicInteger plans = new AtomicInteger();
+            StructureStartReach reach = new StructureStartReach(engine(placement), 0, List.of(placement), p -> 96,
+                    (p, cx, cz) -> {
+                        draws.incrementAndGet();
+                        return bound;
+                    }, (p, cx, cz, possible) -> {
+                        plans.incrementAndGet();
+                        return StructureStartReach.Footprint.of(bound);
+                    });
+            int west = start[0] - 2;
+            int north = start[1] - 1;
+            if (farFirst) {
+                List<Runnable> unknown = new ArrayList<>();
+                reach.plan(new ChunkArea(west - 1, north, west, north + 1), unknown::add);
+                assertEquals(1, unknown.size());
+                unknown.forEach(Runnable::run);
+                assertEquals(Integer.MAX_VALUE, reach.lowestTouching(west, north));
+                assertEquals(List.of(), reach.building(west, north));
+                assertEquals(0, plans.get());
+                assertEquals(1, draws.get());
+            }
+            assertEquals(List.of(placement), placements(reach.building(west + 1, north)));
+            assertTrue(isTouched(reach, start[0] + 1, start[1] + 1));
+            assertFalse(isTouched(reach, west, north));
+            assertEquals(List.of(), reach.building(start[0] + 2, start[1]));
+            assertEquals(1, plans.get());
+            assertEquals(1, draws.get());
+        }
+    }
+
+    @Test(timeout = 30_000L)
+    public void aConcurrentDistantDrawCannotReplaceAnActualSite() throws Exception {
+        IrisStructurePlacement placement = town("cart", 64);
+        int[] start = start(placement, -1, 0);
+        ChunkArea bound = ChunkArea.around(start[0], start[1], 1);
+        CountDownLatch drawing = new CountDownLatch(1);
+        CountDownLatch resolved = new CountDownLatch(1);
+        AtomicInteger plans = new AtomicInteger();
+        StructureStartReach reach = new StructureStartReach(engine(placement), 0, List.of(placement), p -> 96,
+                (p, cx, cz) -> {
+                    drawing.countDown();
+                    try {
+                        assertTrue(resolved.await(10, TimeUnit.SECONDS));
+                    } catch (InterruptedException failure) {
+                        throw new AssertionError(failure);
+                    }
+                    return bound;
+                }, (p, cx, cz, possible) -> {
+                    plans.incrementAndGet();
+                    return StructureStartReach.Footprint.of(bound);
+                });
+        FutureTask<Integer> distant = new FutureTask<>(() -> reach.lowestTouching(start[0] + 5, start[1]));
+        new Thread(distant).start();
+        try {
+            assertTrue(drawing.await(10, TimeUnit.SECONDS));
+            assertEquals(List.of(placement), placements(reach.building(start[0], start[1])));
+        } finally {
+            resolved.countDown();
+        }
+        assertEquals(Integer.MAX_VALUE, distant.get().intValue());
+        assertEquals(List.of(placement), placements(reach.building(start[0] + 1, start[1])));
+        assertEquals(1, plans.get());
+    }
+
+    @Test
+    public void aMissingOrUnsettledBoundLeavesTheFullPlannerInCharge() {
+        IrisStructurePlacement placement = town("cart", 64);
+        int[] start = start(placement, -1, 0);
+        List<StructureStartReach.FallbackReach> uncertain = List.of(
+                (p, x, z) -> null,
+                (p, x, z) -> { throw new IllegalArgumentException("unavailable drawing"); },
+                (p, x, z) -> {
+                    ProvisionalSampling.mark();
+                    return ChunkArea.around(x, z, 1);
+                });
+        for (StructureStartReach.FallbackReach draw : uncertain) {
+            AtomicInteger plans = new AtomicInteger();
+            StructureStartReach reach = new StructureStartReach(engine(placement), 0, List.of(placement), p -> 96,
+                    draw, (p, x, z, possible) -> {
+                        plans.incrementAndGet();
+                        return StructureStartReach.Footprint.of(possible);
+                    });
+            assertTrue(isTouched(reach, start[0] + 5, start[1]));
+            assertEquals(1, plans.get());
+            assertEquals(List.of(placement), placements(reach.building(start[0] + 5, start[1])));
+        }
+    }
+
+    @Test
+    public void aProvisionalDrawIsRetriedBeforeItCanNarrowTheReach() {
+        IrisStructurePlacement placement = town("cart", 64);
+        int[] start = start(placement, 1, -1);
+        AtomicInteger attempts = new AtomicInteger();
+        StructureStartReach reach = new StructureStartReach(engine(placement), 0, List.of(placement), p -> 96,
+                (p, x, z) -> {
+                    if (attempts.incrementAndGet() == 1) {
+                        throw new ProvisionalAnswerException("choice pending");
+                    }
+                    return ChunkArea.around(x, z, 1);
+                }, (p, x, z, possible) -> StructureStartReach.Footprint.of(ChunkArea.around(x, z, 1)));
+        assertEquals(Integer.MIN_VALUE, reach.lowestTouching(start[0] + 5, start[1]));
+        assertEquals(Integer.MAX_VALUE, reach.lowestTouching(start[0] + 5, start[1]));
+        assertEquals(List.of(placement), placements(reach.building(start[0], start[1])));
+        assertEquals(2, attempts.get());
+    }
+
+    @Test(expected = GenerationStoppedException.class)
+    public void aStoppedDrawDoesNotRestartGeneration() {
+        IrisStructurePlacement placement = town("cart", 64);
+        int[] start = start(placement, 1, 0);
+        StructureStartReach reach = new StructureStartReach(engine(placement), 0, List.of(placement), p -> 96,
+                (p, x, z) -> { throw new GenerationStoppedException(); }, POSSIBLE);
+        reach.lowestTouching(start[0] + 5, start[1]);
+    }
+
+    @Test
+    public void multiplePlacementsKeepTheirUnionAndOriginalOrdinals() {
+        IrisStructurePlacement one = town("cart", 64);
+        IrisStructurePlacement two = town("camp", 64);
+        int[] start = start(one, -1, -1);
+        StructureStartReach reach = new StructureStartReach(engine(one, two), 0, List.of(one, two), p -> 96,
+                (p, x, z) -> { throw new AssertionError("a single draw cannot bound the union"); },
+                (p, x, z, possible) -> StructureStartReach.Footprint.of(ChunkArea.around(x, z, p == one ? 1 : 4)));
+        assertEquals(List.of(StructureStart.of(start[0], start[1], 1, two)), reach.building(start[0] + 4, start[1]));
+        assertEquals(List.of(one, two), placements(reach.building(start[0], start[1])));
+    }
+
+    @Test
+    public void aSiteIncludesTheWiderOfItsMovedGroundAndClearedObjects() {
+        IrisStructurePlacement placement = town("cart", 64);
+        for (StructureTerrainMode mode : List.of(StructureTerrainMode.BORE, StructureTerrainMode.FORCE_CARVE)) {
+            placement.getTerrain().setMode(mode).setHorizontalPadding(43);
+            assertEquals(43, IrisStructureComponent.clearance(placement, 12));
+            assertEquals(110, IrisStructureComponent.clearance(placement, 110));
+        }
+        placement.getTerrain().setMode(StructureTerrainMode.SOURCE);
+        assertEquals(12, IrisStructureComponent.clearance(placement, 12));
     }
 
     @Test

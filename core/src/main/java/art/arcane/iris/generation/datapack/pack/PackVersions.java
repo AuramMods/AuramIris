@@ -18,8 +18,8 @@ public final class PackVersions {
     }
 
     /**
-     * The format of files that are written for a version of Minecraft. Every version of a line such as 1.21 or 26.1 counts
-     * as the one that is known of it.
+     * The format of files that are written for a version of Minecraft. Minecraft 1.20.1 has an exact target because
+     * later 1.20 releases changed formats. Newer supported lines retain their existing patch matching.
      *
      * @param version such as {@code 26.4} or {@code 1.21.4}, or null when nobody knows it
      * @param files   the files by path, which decide when the version is not known
@@ -32,12 +32,20 @@ public final class PackVersions {
         if (!VERSION.matcher(version).matches()) {
             throw new DatapackException("\"" + version + "\" is no version of Minecraft");
         }
+        String targetLine = line(version);
         for (DataVersion known : DataVersion.values()) {
-            if (known != DataVersion.UNSUPPORTED && line(known.getVersion()).equals(line(version))) {
+            if (known == DataVersion.UNSUPPORTED) {
+                continue;
+            }
+            boolean matches = known == DataVersion.V1_20_1
+                    ? known.getVersion().equals(version)
+                    : line(known.getVersion()).equals(targetLine);
+            if (matches) {
                 return PackFormat.of(known.getPackFormat());
             }
         }
-        throw new DatapackException("Files for Minecraft " + version + " cannot be read, only those from " + DataVersion.V1_21_1.getVersion()
+        throw new DatapackException("Files for Minecraft " + version + " cannot be read, expected "
+                + DataVersion.V1_20_1.getVersion() + " or a supported line from " + DataVersion.V1_21_1.getVersion()
                 + " to " + DataVersion.getLatest().getVersion());
     }
 

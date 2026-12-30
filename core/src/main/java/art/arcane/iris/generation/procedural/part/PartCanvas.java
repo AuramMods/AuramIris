@@ -23,6 +23,7 @@ import art.arcane.iris.generation.procedural.built.BuildBlock;
 import art.arcane.iris.pack.PackLimits;
 import art.arcane.iris.structure.object.ObjectFixture;
 import art.arcane.volmlib.nativelib.terrain.NativeBlockState;
+import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongMap;
@@ -80,12 +81,22 @@ class PartCanvas {
     record CanvasAnchor(String name, long key, BlockFace facing) {
     }
 
-    private final Long2ObjectOpenHashMap<Cell> cells = new Long2ObjectOpenHashMap<>();
+    /** Minecraft 1.20.1 ships fastutil 8.5.9, where ensureCapacity is private. Use the same growth rule. */
+    private static final class CanvasMap<V> extends Long2ObjectOpenHashMap<V> {
+        void reserve(int additional) {
+            int needed = HashCommon.arraySize(size() + additional, f);
+            if (needed > n) {
+                rehash(needed);
+            }
+        }
+    }
+
+    private final CanvasMap<Cell> cells = new CanvasMap<>();
     private final List<Tip> tips = new ArrayList<>();
     private final List<String> roles = new ArrayList<>();
     private long remainingCells = PackLimits.MAX_PROCEDURAL_SAMPLES;
     /** The blocks to join to their neighbours, each with the point on the middle of its part it was drawn from. */
-    private final Long2ObjectOpenHashMap<double[]> joined = new Long2ObjectOpenHashMap<>();
+    private final CanvasMap<double[]> joined = new CanvasMap<>();
     private final Long2IntOpenHashMap decorations = new Long2IntOpenHashMap();
     private final Long2LongLinkedOpenHashMap supports = new Long2LongLinkedOpenHashMap();
     private final Long2ObjectOpenHashMap<BuildBlock> built = new Long2ObjectOpenHashMap<>();
@@ -102,9 +113,9 @@ class PartCanvas {
 
     /** Prepares for so many blocks at once. Blocks taken from one hash table into another that still has to grow collide. */
     void makeRoom(int blocks, boolean areJoined) {
-        cells.ensureCapacity(cells.size() + blocks);
+        cells.reserve(blocks);
         if (areJoined) {
-            joined.ensureCapacity(joined.size() + blocks);
+            joined.reserve(blocks);
         }
     }
 

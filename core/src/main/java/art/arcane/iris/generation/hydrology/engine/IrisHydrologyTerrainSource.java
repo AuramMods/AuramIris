@@ -1,6 +1,7 @@
 package art.arcane.iris.generation.hydrology.engine;
 
 import art.arcane.iris.generation.bake.ChunkBakeCache;
+import art.arcane.iris.generation.context.GenerationStoppedException;
 import art.arcane.iris.generation.biome.IrisBiome;
 import art.arcane.iris.generation.hydrology.config.IrisHydrologyPermission;
 import art.arcane.iris.generation.hydrology.config.IrisHydrologyPolicy;
@@ -12,6 +13,7 @@ import art.arcane.iris.generation.hydrology.plan.HydrologySettings;
 import art.arcane.iris.generation.hydrology.raster.ChannelFluids;
 import art.arcane.iris.generation.runtime.GenerationMeter;
 import art.arcane.iris.generation.runtime.IrisComplex;
+import art.arcane.iris.generation.runtime.PreviewWork;
 import art.arcane.iris.generation.terrain.InferredType;
 import art.arcane.iris.generation.terrain.IrisDimension;
 import art.arcane.iris.generation.terrain.IrisRegion;
@@ -36,6 +38,7 @@ public final class IrisHydrologyTerrainSource implements HydrologyTerrainSource,
     private static final long SALT_CLIMATE = 0x434c494d415445L;
 
     private final IrisComplex complex;
+    private final PreviewWork previewWork;
     private final IrisDimension dimension;
     private final HydrologySettings settings;
     private final ExecutorService pool;
@@ -51,6 +54,12 @@ public final class IrisHydrologyTerrainSource implements HydrologyTerrainSource,
 
     public IrisHydrologyTerrainSource(IrisComplex complex, IrisDimension dimension, HydrologySettings settings, ExecutorService pool,
                                       int parallelism, HydrologyBinding binding, CavePassages passages) {
+        this(complex, dimension, settings, pool, parallelism, binding, passages, null);
+    }
+
+    IrisHydrologyTerrainSource(IrisComplex complex, IrisDimension dimension, HydrologySettings settings, ExecutorService pool,
+                               int parallelism, HydrologyBinding binding, CavePassages passages, PreviewWork previewWork) {
+        this.previewWork = previewWork;
         this.complex = Objects.requireNonNull(complex, "complex");
         this.dimension = Objects.requireNonNull(dimension, "dimension");
         this.settings = Objects.requireNonNull(settings, "settings");
@@ -63,6 +72,11 @@ public final class IrisHydrologyTerrainSource implements HydrologyTerrainSource,
         this.passages = Objects.requireNonNull(passages, "passages");
         this.climate = settings.climate();
         this.wetness = climate.enabled() ? climate.style().create(settings.seed() ^ SALT_CLIMATE, complex.getPackRuntime()) : null;
+    }
+
+    @Override
+    public PreviewWork previewWork() {
+        return previewWork;
     }
 
     @Override
@@ -112,11 +126,20 @@ public final class IrisHydrologyTerrainSource implements HydrologyTerrainSource,
     }
 
     private void sampleRange(int[] xs, int[] zs, HydrologySampleBuffer out, boolean baseOnly, int from, int to) {
+        if (previewWork == null) {
+            sampleBatches(xs, zs, out, baseOnly, from, to);
+        } else if (!previewWork.runIfActive(() -> sampleBatches(xs, zs, out, baseOnly, from, to))) {
+            throw new GenerationStoppedException();
+        }
+    }
+
+    private void sampleBatches(int[] xs, int[] zs, HydrologySampleBuffer out, boolean baseOnly, int from, int to) {
         double[] heights = new double[Math.min(COLUMNS_AT_ONCE, to - from)];
         try (HydrologyBinding.Scope ignored = binding.open()) {
             ChunkBakeCache.enterSparse();
             try {
                 for (int start = from; start < to; start += COLUMNS_AT_ONCE) {
+                    if (previewWork != null) previewWork.check();
                     int end = Math.min(to, start + COLUMNS_AT_ONCE);
                     complex.sampleHydrologyHeights(xs, zs, start, end, baseOnly, heights);
                     for (int index = start; index < end; index++) {

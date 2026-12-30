@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "side": "irisworldgen:block/ominous_trial_spawner_ejecting",
+    "top": "irisworldgen:block/ominous_trial_spawner_top_ejecting",
+    "bottom": "irisworldgen:block/ominous_hall_base"
+  }
+}

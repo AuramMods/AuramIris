@@ -1,5 +1,7 @@
 package art.arcane.iris.generation.runtime;
 
+import art.arcane.iris.generation.context.GenerationStoppedException;
+import art.arcane.iris.generation.context.IrisContext;
 import art.arcane.iris.structure.nativegen.NativeStructureVolumeIndex;
 import art.arcane.iris.structure.placement.StructureReachability;
 import art.arcane.iris.structure.placement.StructurePlacementScope;
@@ -44,6 +46,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -147,6 +150,108 @@ public class EngineShutdownDrainTest {
             verify(fixture.mantle).close();
             assertTrue(fixture.engine.closed);
         }
+    }
+
+    @Test
+    public void stopDuringAdmissionReleasesTheGenerationLeaseAndContext() throws Exception {
+        ShutdownFixture fixture = new ShutdownFixture();
+        IrisEngine engine = fixture.engine;
+        setField(engine, "previewWork", new PreviewWork());
+        setField(engine, "platformHooks", engine.getPlatformHooks());
+        GenerationSessionManager sessions = new GenerationSessionManager(true);
+        doCallRealMethod().when(engine).requestPreviewStop();
+        doCallRealMethod().when(engine).generate(0, 0, null, null, false);
+        doAnswer(invocation -> {
+            GenerationSessionLease lease = sessions.acquire("chunk_generate");
+            engine.requestPreviewStop();
+            return lease;
+        }).when(engine).acquireGenerationLease("chunk_generate");
+        IrisContext previous = IrisContext.get();
+        assertThrows(GenerationStoppedException.class, () -> engine.generate(0, 0, null, null, false));
+        assertEquals(0, sessions.activeLeases());
+        assertSame(previous, IrisContext.get());
+        engine.requestPreviewStop();
+        assertThrows(GenerationStoppedException.class, () -> engine.generate(0, 0, null, null, false));
+        verify(engine).acquireGenerationLease("chunk_generate");
+        verify(engine, never()).fail(anyString(), any());
+    }
+
+    @Test
+    public void wrappedPreviewStopIsNotAnEngineFailure() throws Exception {
+        IrisEngine engine = new ShutdownFixture().engine;
+        setField(engine, "previewWork", new PreviewWork());
+        setField(engine, "platformHooks", engine.getPlatformHooks());
+        doCallRealMethod().when(engine).requestPreviewStop();
+        doCallRealMethod().when(engine).generate(0, 0, null, null, false);
+        GenerationStoppedException stopped = new GenerationStoppedException();
+        doAnswer(invocation -> {
+            engine.requestPreviewStop();
+            throw new CompletionException(stopped);
+        }).when(engine).acquireGenerationLease("chunk_generate");
+        assertSame(stopped, assertThrows(GenerationStoppedException.class, () -> engine.generate(0, 0, null, null, false)));
+        verify(engine, never()).fail(anyString(), any());
+    }
+
+    @Test
+    public void closeKeepsPreviewResourcesUntilItsLastHydrologyWorkerExits() throws Exception {
+        ShutdownFixture fixture = new ShutdownFixture();
+        PreviewWork preview = new PreviewWork();
+        setField(fixture.engine, "previewWork", preview);
+        when(fixture.engine.isPreview()).thenReturn(true);
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> planner = workers.submit(() -> {
+                assertTrue(preview.runIfActive(() -> {
+                    running.countDown();
+                    assertTrue(awaitQuietly(release, 15000));
+                }));
+            });
+            assertTrue(running.await(5, TimeUnit.SECONDS));
+            Future<?> closing = workers.submit(() -> {
+                try (MockedStatic<NativeStructureOwnershipStore> ownership = mockStatic(NativeStructureOwnershipStore.class)) {
+                    fixture.shutdown.close();
+                }
+            });
+            try {
+                await(preview::stopped);
+                assertFalse(preview.runIfActive(() -> { throw new AssertionError("Late admission"); }));
+                assertFalse(closing.isDone());
+                verify(fixture.manager, never()).close();
+                verify(fixture.complex, never()).close();
+                verify(fixture.mantle, never()).discard();
+                verify(fixture.target, never()).close();
+            } finally {
+                release.countDown();
+            }
+            planner.get(5, TimeUnit.SECONDS);
+            closing.get(5, TimeUnit.SECONDS);
+            verify(fixture.complex).close();
+            verify(fixture.mantle).discard();
+            verify(fixture.mantle, never()).saveAllNow();
+            verify(fixture.target).close();
+            assertTrue(fixture.engine.closed);
+        } finally {
+            release.countDown();
+            workers.shutdown();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void previewStopOnGameplayLeavesTheRegularSavePathIntact() throws Exception {
+        ShutdownFixture fixture = new ShutdownFixture();
+        doCallRealMethod().when(fixture.engine).requestPreviewStop();
+        fixture.engine.requestPreviewStop();
+        assertFalse(fixture.engine.getClosing().get());
+        try (MockedStatic<NativeStructureOwnershipStore> ownership = mockStatic(NativeStructureOwnershipStore.class)) {
+            fixture.shutdown.close();
+        }
+        verify(fixture.mantle).saveAllNow();
+        verify(fixture.mantle).close();
+        verify(fixture.mantle, never()).discard();
+        assertTrue(fixture.engine.closed);
     }
 
     @Test

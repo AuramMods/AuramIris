@@ -61,6 +61,8 @@ public final class TileEntityNbt {
             Map.entry("minecraft:creaking_heart", "minecraft:creaking_heart"),
             Map.entry("minecraft:trial_spawner", "minecraft:trial_spawner"),
             Map.entry("minecraft:vault", "minecraft:vault"),
+            Map.entry("irisworldgen:trial_spawner", "irisworldgen:trial_spawner"),
+            Map.entry("irisworldgen:vault", "irisworldgen:vault"),
             Map.entry("minecraft:beehive", "minecraft:beehive"),
             Map.entry("minecraft:bee_nest", "minecraft:beehive"),
             Map.entry("minecraft:spawner", "minecraft:mob_spawner"),

@@ -7,6 +7,26 @@ import com.google.gson.JsonObject;
 import org.jetbrains.annotations.Nullable;
 
 public interface IDataFixer {
+    /** The same target controls pack.mcmeta and the resource directory, including offline compilation. */
+    enum PackLayout {
+        V1_20_1(DataVersion.V1_20_1, DataVersion.V1_20_1, "loot_tables"),
+        RANGED(DataVersion.V1_21_1, DataVersion.getLatest(), "loot_table");
+
+        public final int minFormat;
+        public final int maxFormat;
+        public final String lootDirectory;
+
+        PackLayout(DataVersion oldest, DataVersion newest, String lootDirectory) {
+            this.minFormat = oldest.getPackFormat();
+            this.maxFormat = newest.getPackFormat();
+            this.lootDirectory = lootDirectory;
+        }
+    }
+
+    default PackLayout packLayout() {
+        return PackLayout.RANGED;
+    }
+
     default JSONObject fixCustomBiome(IrisBiomeCustom biome, JSONObject json) {
         return json;
     }

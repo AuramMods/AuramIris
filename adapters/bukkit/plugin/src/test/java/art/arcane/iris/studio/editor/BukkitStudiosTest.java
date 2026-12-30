@@ -11,7 +11,6 @@ import org.mockito.MockedStatic;
 
 import java.io.File;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
@@ -38,7 +37,7 @@ public class BukkitStudiosTest {
     }
 
     private String reload() {
-        return StudioReload.run(studios.list(), Duration.ofSeconds(5)).toString();
+        return StudioReload.run(studios.list(), "demo-revision").result().getNow(null).toString();
     }
 
     @Test

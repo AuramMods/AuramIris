@@ -4,6 +4,8 @@ import art.arcane.iris.BuildConstants;
 import art.arcane.iris.configuration.IrisSettings;
 import art.arcane.iris.generation.block.TileData;
 import art.arcane.iris.generation.concurrent.MultiBurst;
+import art.arcane.iris.generation.decoration.DecoratorPlatformHooks;
+import art.arcane.iris.generation.mantle.CustomBlockOwnership;
 import art.arcane.iris.generation.runtime.Engine;
 import art.arcane.iris.generation.runtime.EngineEffects;
 import art.arcane.iris.generation.runtime.EngineEffectsProvider;
@@ -18,11 +20,16 @@ import art.arcane.iris.spi.PlatformBiomeWriter;
 import art.arcane.iris.spi.PlatformRegistries;
 import art.arcane.iris.spi.PlatformScheduler;
 import art.arcane.iris.spi.PlatformStructureHooks;
+import art.arcane.iris.structure.object.IrisObjectRotation;
+import art.arcane.volmlib.nativelib.terrain.NativeBlockPoint;
+import art.arcane.volmlib.nativelib.terrain.NativeBlockState;
 import art.arcane.volmlib.nativelib.terrain.NativeWorld;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.server.ServerLifecycleHooks;
 import org.slf4j.Logger;
@@ -33,7 +40,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger("irisworldgen");
@@ -42,8 +53,8 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
     private final ForgeTasks tasks = new ForgeTasks();
     private final IrisResources resources = new IrisResources();
     private final Path root;
-    private TileData.TileFactory previousTiles;
-    private boolean tilesBound;
+    private final Deque<Runnable> restore = new ArrayDeque<>();
+    private boolean closed;
 
     private ForgePlatform(Path root, RegistryAccess access, Thread serverThread) {
         this.registries = new ForgeTerrainRegistries(access);
@@ -59,16 +70,13 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
         ForgePlatform platform = new ForgePlatform(root, access, serverThread);
         IrisPlatforms.bind(platform);
         try {
-            // Procedural fixtures need a native material key even while the pack is loading.
-            platform.previousTiles = TileData.bindPlatformFactory(
-                    (state, properties) -> new TileData(state.materialKey(), properties));
-            platform.tilesBound = true;
+            platform.bindObjectHooks();
             // Settings live under this save, while Iris caches them across integrated server sessions.
             IrisSettings.invalidate();
-            IrisServices.register(PreservationRegistry.class, platform.resources);
-            IrisServices.register(EnginePlatformHooks.class, platform);
-            IrisServices.register(EngineEffectsProvider.class, (EngineEffectsProvider) TerrainEffects::new);
-            IrisServices.register(EngineWorldManagerProvider.class, (EngineWorldManagerProvider) engine ->
+            platform.bindService(PreservationRegistry.class, platform.resources);
+            platform.bindService(EnginePlatformHooks.class, platform);
+            platform.bindService(EngineEffectsProvider.class, TerrainEffects::new);
+            platform.bindService(EngineWorldManagerProvider.class, engine ->
                     new ForgeWorldManager(engine, platform.resources));
             MultiBurst.burst.reopen();
             MultiBurst.hydrology.reopen();
@@ -84,6 +92,32 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
         }
     }
 
+    // Save each prior binding immediately so a partial initialization can unwind too.
+    private void bindObjectHooks() {
+        var states = new ConcurrentHashMap<BlockState, NativeBlockState>();
+        Function<BlockState, NativeBlockState> wrap = state -> states.computeIfAbsent(state,
+                value -> registries.block(BlockStateParser.serialize(value)));
+        var rotator = IrisObjectRotation.bindPlatformRotator(new ForgeStateRotator(wrap));
+        restore.push(() -> IrisObjectRotation.restorePlatformRotator(rotator));
+        var reader = TileData.bindPlatformReader(new ForgeTileReader(registries));
+        restore.push(() -> TileData.restorePlatformReader(reader));
+        var factory = TileData.bindPlatformFactory(
+                (state, properties) -> new TileData(state.materialKey(), properties));
+        restore.push(() -> TileData.restorePlatformFactory(factory));
+        var hooks = new ForgeDecoratorHooks(wrap);
+        var decorators = DecoratorPlatformHooks.bind(hooks, hooks);
+        restore.push(() -> DecoratorPlatformHooks.restore(decorators));
+    }
+
+    private <T> void bindService(Class<T> type, T service) {
+        T previous = IrisServices.getOrNull(type);
+        IrisServices.register(type, service);
+        restore.push(() -> {
+            if (previous == null) IrisServices.remove(type);
+            else IrisServices.register(type, previous);
+        });
+    }
+
     void listen(Engine engine) {
         tasks.start(engine);
     }
@@ -95,7 +129,9 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
         // IrisEngine has drained generation. Retire these in reverse order while logging is bound.
         try (resources;
              Shutdown io = MultiBurst.ioBurst::close;
@@ -105,15 +141,7 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
         } finally {
             serverThread = null;
             registries.clear();
-            IrisServices.remove(EngineWorldManagerProvider.class);
-            IrisServices.remove(EngineEffectsProvider.class);
-            IrisServices.remove(EnginePlatformHooks.class);
-            IrisServices.remove(PreservationRegistry.class);
-            if (tilesBound) {
-                TileData.restorePlatformFactory(previousTiles);
-                tilesBound = false;
-                previousTiles = null;
-            }
+            while (!restore.isEmpty()) restore.pop().run();
             IrisPlatforms.unbind();
         }
     }
@@ -185,6 +213,15 @@ final class ForgePlatform implements IrisPlatform, EnginePlatformHooks, AutoClos
             case ERROR -> LOG.error(message);
             default -> LOG.info(message);
         }
+    }
+
+    @Override
+    public boolean removeCustomBlock(Engine engine, NativeBlockPoint position, CustomBlockOwnership.Entry entry) {
+        // A registry block has no separate provider entity to delete after replacement. Release only
+        // our receipt. Erasing the live cell could destroy a same-material player or mod replacement.
+        return entry.invalidated() && entry.token().equals(ForgeGeneratedEntity.token(position, entry.identifier()))
+                && engine.getWorld().platformWorld() instanceof ForgeNativeWorld world
+                && world.nativeHandle() instanceof ServerLevel && world.isChunkLoaded(position.x() >> 4, position.z() >> 4);
     }
 
     @Override public void msg(String message) { LOG.info(message); }

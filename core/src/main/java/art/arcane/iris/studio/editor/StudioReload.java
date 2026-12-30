@@ -2,7 +2,6 @@ package art.arcane.iris.studio.editor;
 
 import com.google.gson.JsonArray;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,8 +10,6 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /** Hotloads the studio worlds of a changed pack and collects why one could not take the files over. */
 final class StudioReload {
@@ -20,49 +17,62 @@ final class StudioReload {
     private static final int MAX_ERRORS = 3;
     private static final int MAX_LENGTH = 800;
 
-    private StudioReload() {
+    private final List<CompletableFuture<String>> outcomes = new ArrayList<>();
+    private final CompletableFuture<JsonArray> result;
+
+    private StudioReload(List<OpenStudios.Studio> studios, String revision) {
+        for (OpenStudios.Studio studio : studios) {
+            try {
+                outcomes.add(studio.reload().apply(revision).handle((ignored, failure) -> error(failure)));
+            } catch (RuntimeException | Error failure) {
+                outcomes.add(CompletableFuture.completedFuture(error(failure)));
+            }
+        }
+        result = CompletableFuture.allOf(outcomes.toArray(CompletableFuture<?>[]::new))
+                .thenApply(ignored -> errors());
     }
 
-    /** Empty when every world reloaded. A world that needs longer than {@code limit} keeps reloading. */
-    static JsonArray run(List<OpenStudios.Studio> studios, Duration limit) {
-        List<CompletableFuture<Void>> pending = new ArrayList<>();
-        for (OpenStudios.Studio studio : studios) {
-            pending.add(start(studio));
+    static StudioReload run(List<OpenStudios.Studio> studios, String revision) {
+        return new StudioReload(studios, revision);
+    }
+
+    /** Empty only when all submitted reloads succeeded. No timer or polling request drives completion. */
+    CompletableFuture<JsonArray> result() {
+        return result;
+    }
+
+    /** Settle our observations only. The backend still owns draining its engines. */
+    void close() {
+        for (CompletableFuture<String> outcome : outcomes) {
+            outcome.complete("The editor closed before the studio world reloaded.");
         }
-        long deadline = System.nanoTime() + limit.toNanos();
+    }
+
+    private JsonArray errors() {
         Set<String> errors = new LinkedHashSet<>();
-        for (CompletableFuture<Void> reload : pending) {
-            String error = await(reload, deadline);
+        for (CompletableFuture<String> outcome : outcomes) {
+            String error = outcome.getNow(null);
             if (error != null && errors.size() < MAX_ERRORS) {
                 errors.add(error);
             }
         }
-        JsonArray result = new JsonArray();
-        errors.forEach(result::add);
-        return result;
+        JsonArray messages = new JsonArray();
+        errors.forEach(messages::add);
+        return messages;
     }
 
-    private static CompletableFuture<Void> start(OpenStudios.Studio studio) {
+    private static String error(Throwable failure) {
+        if (failure == null) return null;
         try {
-            return studio.hotload().get();
-        } catch (RuntimeException failure) {
-            return CompletableFuture.failedFuture(failure);
-        }
-    }
-
-    private static String await(CompletableFuture<Void> reload, long deadline) {
-        try {
-            reload.get(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-            return null;
-        } catch (TimeoutException slow) {
-            return "The studio world is still reloading.";
-        } catch (ExecutionException failure) {
-            return describe(failure.getCause());
-        } catch (CancellationException cancelled) {
-            return "The studio world was closed before it reloaded.";
-        } catch (InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-            return "The server stopped before the studio world reloaded.";
+            if (failure instanceof CancellationException
+                    || (failure instanceof CompletionException || failure instanceof ExecutionException)
+                    && failure.getCause() instanceof CancellationException) {
+                return "The studio world was closed before it reloaded.";
+            }
+            return describe(failure);
+        } catch (RuntimeException malformed) {
+            // A third-party exception may itself throw from getMessage(). Still release this pack.
+            return failure.getClass().getName();
         }
     }
 

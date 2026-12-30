@@ -178,7 +178,30 @@ public class IrisDatapackCompilerTest {
     }
 
     @Test
-    public void packMcmetaSpansEverySupportedRuntimeFormat() throws Exception {
+    public void forge1201WritesSingleFormatMetadataAndPluralLootDirectory() throws Exception {
+        Path source = temporaryFolder.newFolder("source-1201").toPath();
+        createPack(source, "alpha", "alpha_custom");
+        createLoot(source, "homes/kitchen", "minecraft:bread");
+        Path output = temporaryFolder.newFolder("datapack-1201").toPath();
+
+        IrisDatapackCompiler.compile(List.of(source.toFile()), new KList<File>().qadd(output.toFile()),
+                List.of(), DataVersion.V1_20_1.get(), false, item -> true);
+
+        JSONObject pack = new JSONObject(Files.readString(output.resolve("pack.mcmeta"))).getJSONObject("pack");
+        assertEquals(15, pack.getInt("pack_format"));
+        assertFalse(pack.has("supported_formats"));
+        assertFalse(pack.has("min_format"));
+        assertFalse(pack.has("max_format"));
+        Path table = Path.of("data/iris/loot_tables/alpha/homes/kitchen.json");
+        assertTrue(Files.readString(output.resolve(table)).contains("minecraft:bread"));
+        assertFalse(Files.exists(output.resolve("data/iris/loot_table")));
+        assertTrue(LootTableInstaller.isLootTable(table));
+        assertTrue(LootTableInstaller.isLootTable(Path.of("data/iris/loot_table/alpha/homes/kitchen.json")));
+        assertFalse(LootTableInstaller.isLootTable(Path.of("data/other/loot_tables/chest.json")));
+    }
+
+    @Test
+    public void packMcmetaSpansTheRangedFormats() throws Exception {
         Path datapackRoot = temporaryFolder.newFolder("mcmeta-datapack").toPath();
 
         IrisDatapackCompiler.compile(
@@ -201,7 +224,7 @@ public class IrisDatapackCompilerTest {
         assertEquals(minFormat, pack.getJSONArray("supported_formats").getInt(0));
         assertEquals(maxFormat, pack.getJSONArray("supported_formats").getInt(1));
 
-        // One artifact serves supported runtimes: each supported DataVersion's format must be in range.
+        // The newer runtimes continue sharing one ranged artifact.
         assertTrue(minFormat <= DataVersion.V1_21_1.getPackFormat()
                 && DataVersion.V1_21_1.getPackFormat() <= maxFormat);
         assertTrue(minFormat <= DataVersion.V26_1_2.getPackFormat()

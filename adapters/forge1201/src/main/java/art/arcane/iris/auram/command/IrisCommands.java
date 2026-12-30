@@ -20,11 +20,15 @@ import net.minecraftforge.event.RegisterCommandsEvent;
 
 public final class IrisCommands {
     private static final String HELP = "/iris status - Check whether Iris runs in this dimension.\n"
-            + "/iris here - Show your terrain profile and in-game biome.";
+            + "/iris here - Show your terrain profile and in-game biome.\n"
+            + "/iris studio [open|status|stop] - Manage your private Overworld editor.\n"
+            + "/iris studio export - Save the applied preview for a new Iris world.\n"
+            + "/iris studio preview <chunkX> <chunkZ> - Sample your latest applied draft.";
 
     private IrisCommands() {}
 
     public static void register() {
+        StudioCommands.register();
         MinecraftForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> registerTree(event.getDispatcher()));
     }
 
@@ -33,6 +37,7 @@ public final class IrisCommands {
                 .executes(context -> reply(context.getSource(), HELP))
                 .then(Commands.literal("help").executes(context -> reply(context.getSource(), HELP)))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
+                .then(StudioCommands.tree())
                 .then(Commands.literal("here").executes(context -> here(context.getSource()))));
     }
 

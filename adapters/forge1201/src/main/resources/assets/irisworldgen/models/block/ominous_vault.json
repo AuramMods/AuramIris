@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:block/orientable_with_bottom",
+  "textures": {
+    "front": "irisworldgen:block/ominous_vault_front",
+    "side": "irisworldgen:block/ominous_vault_side",
+    "top": "irisworldgen:block/ominous_vault_top",
+    "bottom": "irisworldgen:block/ominous_hall_base"
+  }
+}

@@ -1,11 +1,21 @@
 package art.arcane.iris.auram.generator;
 
+import art.arcane.iris.auram.command.StudioRetirement;
+import art.arcane.iris.auram.engine.AuramEngine;
+import art.arcane.iris.auram.engine.StudioPlatformLease;
+import art.arcane.iris.auram.studio.StudioBiomeContract;
+import art.arcane.iris.auram.studio.StudioExports;
 import com.mojang.serialization.Codec;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerAboutToStartEvent;
@@ -23,17 +33,51 @@ public final class AuramGenerators {
         generators.register("iris", () -> IrisChunkGenerator.IRIS_CODEC);
         generators.register(modBus);
 
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, AuramGenerators::prepareOres);
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, AuramGenerators::prepareOverworld);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, AuramGenerators::load);
         MinecraftForge.EVENT_BUS.addListener(AuramGenerators::stopped);
     }
 
     // Forge has applied the server's biome modifiers. The final native source is bound later at createState.
-    private static void prepareOres(ServerAboutToStartEvent event) {
-        var registries = event.getServer().registryAccess();
+    private static void prepareOverworld(ServerAboutToStartEvent event) {
+        var server = event.getServer();
+        var registries = server.registryAccess();
         var overworld = registries.registryOrThrow(Registries.LEVEL_STEM).getOrThrow(LevelStem.OVERWORLD);
         if (overworld.generator() instanceof IrisChunkGenerator generator) {
-            generator.prepareOres(registries);
+            prepareIris(generator, server.getWorldPath(LevelResource.ROOT), server.getWorldData().worldGenOptions().seed(),
+                    registries, server.getRunningThread());
+        }
+    }
+
+    static void prepareIris(IrisChunkGenerator generator, Path world, long seed, RegistryAccess registries,
+                            Thread serverThread) {
+        // Both a pin's temporary projection lease and the later bundled Load binding need a fresh platform.
+        StudioRetirement.awaitPrevious();
+        generator.studioFingerprint().ifPresent(key -> {
+            // Creation already published. A decoded pin never authorizes another import.
+            var pack = requirePin(world.toAbsolutePath().normalize(), key, seed);
+            validateStartup(pack, key, registries, serverThread);
+        });
+        generator.prepareOres(registries);
+    }
+
+    static void validateStartup(AuramEngine.Pack pack, String fingerprint, RegistryAccess access, Thread serverThread) {
+        // Projection needs a content gate. Release it before the live engine takes ownership at Load.
+        try (var lease = new StudioPlatformLease(pack.directory(), access, serverThread)) {
+            StudioBiomeContract.validate(pack, fingerprint);
+        } catch (IOException failure) {
+            throw new UncheckedIOException("Incompatible Iris Studio snapshot " + fingerprint + ": "
+                    + failure.getMessage(), failure);
+        }
+    }
+
+    static AuramEngine.Pack requirePin(Path world, String fingerprint, long seed) {
+        try {
+            return StudioExports.require(world, fingerprint, seed);
+        } catch (IOException failure) {
+            throw new UncheckedIOException("Restore the exact Iris Studio snapshot " + fingerprint + " under "
+                    + world.resolve("iris/generation/epochs").resolve(fingerprint).resolve("pack")
+                    + " before reopening this world.", failure);
         }
     }
 

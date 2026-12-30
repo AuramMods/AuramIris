@@ -24,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -129,6 +130,73 @@ public class EditorChangesTest {
     }
 
     @Test
+    public void aDelayedReloadKeepsItsRevisionWithoutHoldingTheWorker() throws Exception {
+        CompletableFuture<Void> first = new CompletableFuture<>();
+        CompletableFuture<Void> second = new CompletableFuture<>();
+        List<String> submitted = new CopyOnWriteArrayList<>();
+        List<Thread> workers = new CopyOnWriteArrayList<>();
+        AtomicReference<String> engine = new AtomicReference<>(PackReader.fresh(pack.source).revision());
+        open.add(new OpenStudios.Studio(pack.root, () -> {
+            throw new AssertionError("Apply must supply its revision");
+        }, revision -> {
+            submitted.add(revision);
+            workers.add(Thread.currentThread());
+            return (submitted.size() == 1 ? first : second).thenRun(() -> engine.set(revision));
+        }));
+
+        JsonObject body = request(CHANGE, PlainPack.plains("Highlands"));
+        changes.submit(token, pack.source, body);
+        EditorBench.until("Apply worker returned with reload pending", () -> workers.size() == 1 && !workers.get(0).isAlive());
+        String highlands = PackReader.fresh(pack.source).revision();
+        assertEquals(List.of(highlands), submitted);
+        assertEquals(body.get("revision").getAsString(), engine.get());
+        desk.clock.pass(Duration.ofSeconds(61));
+        changes.sweep();
+        assertEquals(fixture("reloading"), changes.submit(token, pack.source, body));
+        String next = "SecondChange0001";
+        changes.submit(token, pack.source, request(next, PlainPack.plains("Lowlands")));
+        assertEquals("waiting", state(next).get("state").getAsString());
+        assertEquals(highlands, PackReader.fresh(pack.source).revision());
+        assertEquals(fixture("reloading"), state(CHANGE));
+
+        // Completion and dispatch of the next change need no client poll.
+        first.complete(null);
+        EditorBench.until("next reload submitted", () -> workers.size() == 2 && !workers.get(1).isAlive());
+        String lowlands = PackReader.fresh(pack.source).revision();
+        assertEquals(List.of(highlands, lowlands), submitted);
+        assertEquals(highlands, engine.get());
+        JsonObject done = state(CHANGE);
+        assertEquals("done", done.get("state").getAsString());
+        assertEquals(highlands, done.get("revision").getAsString());
+        assertEquals(0, done.getAsJsonArray("hotload").size());
+        assertEquals("reloading", state(next).get("state").getAsString());
+        second.complete(null);
+        assertEquals(lowlands, ended(next).get("revision").getAsString());
+        assertEquals(lowlands, engine.get());
+        assertEquals(done, state(CHANGE));
+        assertEquals(2, written.size());
+        assertEquals(2, desk.host.notices.size());
+    }
+
+    @Test
+    public void aDisconnectedWriterStillHasACommittedReloadResult() throws Exception {
+        CompletableFuture<Void> reload = new CompletableFuture<>();
+        open.add(new OpenStudios.Studio(pack.root, () -> reload));
+        changes.submit(token, pack.source, request(CHANGE, PlainPack.plains("Highlands")));
+        EditorBench.until("the studio reloads", () -> state(CHANGE).get("state").getAsString().equals("reloading"));
+        desk.context.tokens().revoke(token.id());
+        uploads.ended(token.id());
+        reload.completeExceptionally(new IOException("No biome."));
+        token = desk.pair(List.of("demo"), IrisEditorScope.APPLY);
+        JsonObject done = ended(CHANGE);
+        assertEquals("done", done.get("state").getAsString());
+        assertEquals("[\"No biome.\"]", done.getAsJsonArray("hotload").toString());
+        assertEquals(PackReader.fresh(pack.source).revision(), done.get("revision").getAsString());
+        assertTrue(Files.isDirectory(pack.root.resolveSibling(".backups").resolve(done.get("backup").getAsString())));
+        assertEquals(1, written.size());
+    }
+
+    @Test
     public void theSameChangeIsAppliedOnce() throws Exception {
         JsonObject body = request(CHANGE, PlainPack.plains("Highlands"));
         changes.submit(token, pack.source, body);
@@ -189,8 +257,13 @@ public class EditorChangesTest {
         EditorBench.until("the studio reloads", () -> state(CHANGE).get("state").getAsString().equals("reloading"));
         changes.submit(token, pack.source, request("SecondChange0001", PlainPack.plains("Lowlands")));
         changes.close();
+        JsonObject done = ended(CHANGE);
+        assertEquals("done", done.get("state").getAsString());
+        assertEquals("The editor closed before the studio world reloaded.", done.getAsJsonArray("hotload").get(0).getAsString());
+        assertFalse(reload.isDone());
         reload.complete(null);
-        assertEquals("done", ended(CHANGE).get("state").getAsString());
+        assertEquals(done, state(CHANGE));
+        assertEquals(1, written.size());
         assertEquals("busy", ended("SecondChange0001").getAsJsonObject("error").get("code").getAsString());
         assertEquals(EditorError.Code.BUSY, refused(request("LaterChange00001", PlainPack.plains("Later"))).code());
     }

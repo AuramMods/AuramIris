@@ -21,10 +21,39 @@ package art.arcane.iris.generation.procedural.part;
 import art.arcane.iris.pack.PackLimits;
 import org.junit.Test;
 
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 
 public class PartCanvasTest {
     private final PartCanvas canvas = new PartCanvas();
+
+    @Test
+    public void placingAJoinedHandGrowsBothMapsAndPreservesExistingBlocks() {
+        place(0);
+        double[] origin = {0, 0, 0};
+        canvas.join(0L, origin);
+        var cells = canvas.cells();
+        var joins = canvas.joined();
+        var existing = canvas.get(0L);
+
+        HandCells hand = new HandCells(new PartFill(canvas, PartMode.FILL, 1, 1, PartPattern.RANDOM, 1, 0, 42, true));
+        for (int x = 0; x <= 64; x++) {
+            hand.put(x, 0, 0, 1, 0, 0.5, PartCanvas.Axis.X, new double[]{x, 0.25, 0});
+        }
+        hand.place();
+
+        assertEquals(65, cells.size());
+        assertEquals(65, joins.size());
+        assertSame(existing, cells.get(0L));
+        assertSame(origin, joins.get(0L));
+        for (int x = 1; x <= 64; x++) {
+            long key = PartCanvas.key(x, 0, 0);
+            assertEquals(new PartCanvas.Cell(1, 0.5F, PartCanvas.Axis.X, 0), cells.get(key));
+            assertArrayEquals(new double[]{x, 0.25, 0}, joins.get(key), 0);
+        }
+    }
 
     @Test
     public void holdsItsMostBlocksAndRefusesOneMore() {

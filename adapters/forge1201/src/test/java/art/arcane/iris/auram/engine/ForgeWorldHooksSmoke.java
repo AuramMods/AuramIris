@@ -1,0 +1,196 @@
+package art.arcane.iris.auram.engine;
+
+import art.arcane.iris.generation.runtime.EngineLifecycleTasks;
+import art.arcane.iris.generation.runtime.EngineTarget;
+import art.arcane.iris.generation.runtime.IrisEngine;
+import art.arcane.iris.integration.Identifier;
+import art.arcane.iris.pack.AtomicDirectoryPublisher;
+import art.arcane.iris.pack.loading.IrisData;
+import art.arcane.iris.structure.object.IrisObjectPlacement;
+import art.arcane.iris.world.IrisWorld;
+import art.arcane.iris.world.loot.LootDraw;
+import art.arcane.volmlib.util.mantle.ForgePlateWarmup;
+import art.arcane.volmlib.util.mantle.flag.MantleFlag;
+import art.arcane.volmlib.util.matter.MatterUpdate;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.ForcedChunksSavedData;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.properties.ChestType;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+/** Mapped smoke main. Supply --forge for the two checks requiring patched Forge classes. */
+public final class ForgeWorldHooksSmoke {
+    private ForgeWorldHooksSmoke() {}
+
+    public static void main(String[] args) throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var registries = AuramEngineSmoke.vanillaRegistries();
+        Path root = Files.createTempDirectory("auram-world-hooks-");
+        try {
+            changes();
+            inventory();
+            session(root, registries, false);
+            session(root, registries, true);
+            if (List.of(args).contains("--forge")) forgeOnly();
+        } finally {
+            AtomicDirectoryPublisher.deleteTree(root);
+        }
+        System.out.println("PASS ForgeWorldHooksSmoke");
+    }
+
+    private static void session(Path root, RegistryAccess registries, boolean reopen) throws Exception {
+        try (var platform = ForgePlatform.bind(root.resolve("iris"), registries, Thread.currentThread())) {
+            var input = PilotPack.install(platform.packsFolder().toPath(), -64, 384, 384);
+            var world = IrisWorld.builder().platformIdentity("minecraft:overworld").name("minecraft_overworld")
+                    .worldFolder(root.toFile()).seed(104729L).minHeight(-64).maxHeight(320).build();
+            var data = IrisData.openRuntime(input.toFile());
+            var target = new EngineTarget(world, data.getDimensionLoader().load("auram"), data);
+            var engine = new IrisEngine(target, IrisEngine.InitializationMode.RUNTIME);
+            try {
+                var mantle = engine.getMantle().getMantle();
+                if (!reopen) {
+                    var chunk = mantle.useChunk(-33, 2);
+                    try {
+                        chunk.flag(MantleFlag.REAL, true);
+                        chunk.getOrCreate(0).<MatterUpdate>slice(MatterUpdate.class).set(1, 3, 5, new MatterUpdate(true));
+                    } finally {
+                        chunk.release();
+                    }
+                    loot(root, platform);
+                } else {
+                    require(!mantle.isChunkLoaded(-33, 2), "expected cold plate");
+                    var worker = new FutureTask<>(() -> EngineLifecycleTasks.run(engine, "test_warm", () -> {
+                        ForgePlateWarmup.existing(mantle, -34, 2);
+                        ForgePlateWarmup.existing(mantle, 200, 200);
+                    }));
+                    new Thread(worker, "smoke plate read").start();
+                    require(worker.get(30, TimeUnit.SECONDS), "warmup not admitted");
+                    require(!mantle.isChunkLoaded(200, 200), "created absent plate");
+                    require(!mantle.withLoadedChunk(-34, 2, c -> true), "created absent slot");
+                    require(mantle.withLoadedChunk(-33, 2, c -> c.isFlagged(MantleFlag.REAL)
+                            && c.get(1, 3, 5, MatterUpdate.class).isUpdate()), "lost persisted update");
+                }
+            } finally {
+                engine.close();
+            }
+        }
+    }
+
+    private static void loot(Path root, ForgePlatform platform) {
+        var pack = IrisData.openRuntime(OverworldPack.install(root.resolve("test-pack")).toFile());
+        try {
+            var placement = IrisObjectPlacement.filledFrom("buildings/ruin");
+            var table = ForgeTileLootCallbacks.pickPlacement(placement, pack,
+                    platform.registries().block("minecraft:chest"), LootDraw.containerRng(104729L, -1, 65, 16));
+            require(table != null && "buildings/ruin".equals(table.getLoadKey()), "missing barn loot");
+            var a = new SimpleContainer(27);
+            var b = new SimpleContainer(27);
+            var pos = new BlockPos(-1, 65, 16);
+            ForgeIrisLoot.fill(a, List.of(table), 104729L, pos);
+            ForgeIrisLoot.fill(b, List.of(table), 104729L, pos);
+            require(!a.isEmpty(), "empty barn chest");
+            for (int i = 0; i < 27; i++) require(ItemStack.matches(a.getItem(i), b.getItem(i)), "unstable slot " + i);
+        } finally {
+            pack.close();
+        }
+    }
+
+    private static void inventory() {
+        var staged = new SimpleContainer(3);
+        staged.setItem(0, new ItemStack(Items.BONE, 5));
+        staged.setItem(1, new ItemStack(Items.PAPER, 3));
+        var destination = new SimpleContainer(3);
+        destination.setItem(2, new ItemStack(Items.EMERALD));
+        require(!ForgeTileLootCallbacks.commitItems(destination, staged)
+                && destination.getItem(0).isEmpty() && destination.getItem(2).is(Items.EMERALD), "occupied inventory");
+        destination.clearContent();
+        require(ForgeTileLootCallbacks.commitItems(destination, staged), "failed native commit");
+        require(!ForgeTileLootCallbacks.commitItems(destination, staged)
+                && destination.getItem(0).getCount() == 5, "duplicate native fill");
+        var reactive = new SimpleContainer(3) {
+            @Override public void setItem(int slot, ItemStack item) {
+                super.setItem(slot, item);
+                if (slot == 0) super.setItem(1, new ItemStack(Items.EMERALD));
+            }
+        };
+        require(ForgeTileLootCallbacks.commitItems(reactive, staged) && reactive.getItem(1).is(Items.EMERALD),
+                "overwrote mod slot during commit");
+    }
+
+    private static void changes() {
+        var chest = Blocks.CHEST.defaultBlockState();
+        var stone = Blocks.STONE.defaultBlockState();
+        require(ForgeDeferredWrites.replaced(chest, true, chest, false), "same-material replacement");
+        require(ForgeDeferredWrites.replaced(chest, true, stone, false), "changed-material replacement");
+        require(!ForgeDeferredWrites.replaced(chest, true, chest, true), "cancelled break");
+        require(!ForgeDeferredWrites.replaced(stone, false, stone, false), "unchanged block");
+        BlockPos pos = new BlockPos(-1, -63, 0);
+        var left = chest.setValue(ChestBlock.TYPE, ChestType.LEFT).setValue(ChestBlock.FACING, Direction.NORTH);
+        require(pos.east().equals(ForgeDeferredWrites.partner(left, pos)), "signed double-chest seam");
+        var pending = new CompoundTag();
+        ForgeGeneratedEntity.stamp(pending, pos, Blocks.OAK_WALL_SIGN.defaultBlockState());
+        require("minecraft:sign".equals(pending.getString("id")) && ForgeGeneratedEntity.stamped(pending),
+                "wall sign must use entity type id");
+        require(ForgeGeneratedEntity.resolve(BuiltInRegistries.BLOCK, Identifier.fromString("minecraft:stone"))
+                .nativeHandle() == stone, "native block lookup");
+        require(ForgeGeneratedEntity.resolve(BuiltInRegistries.BLOCK, Identifier.fromString("unknown:fixture")) == null,
+                "unregistered provider accepted");
+        var budget = new ForgeDeferredWrites.Budget();
+        require(!budget.take(), "budget before tick");
+        budget.begin();
+        require(budget.take(), "no first attempt");
+        for (int i = 0; i < 7; i++) budget.take();
+        require(!budget.take(), "native callback cap");
+    }
+
+    /** These APIs are added by Forge and are absent from vanilla-first classpaths. */
+    private static void forgeOnly() {
+        var data = new ForcedChunksSavedData();
+        var interests = new ForgeChunkInterests();
+        for (int x = -32; x < 32; x++) data.getChunks().add(ChunkPos.asLong(x, -1));
+        var first = interests.sample(data, true);
+        var second = interests.sample(data, true);
+        require(first.size() == 32 && second.size() == 32 && first.stream().noneMatch(second::contains),
+                "ticket window starved");
+        data.getChunks().clear();
+        require(interests.sample(data, false).isEmpty(), "expired ticket");
+        var pos = new BlockPos(-1, 71, 16);
+        var state = Blocks.CHEST.defaultBlockState();
+        var tag = new CompoundTag();
+        ForgeGeneratedEntity.stamp(tag, pos, state);
+        var created = BlockEntity.loadStatic(pos, state, tag);
+        require(created != null && ForgeGeneratedEntity.owns(created, pos), "lost promotion stamp");
+        var reloaded = BlockEntity.loadStatic(pos, state, created.saveWithFullMetadata());
+        require(reloaded != null && ForgeGeneratedEntity.owns(reloaded, pos), "lost disk stamp");
+        require(!ForgeGeneratedEntity.owns(reloaded, pos.west()), "moved carrier");
+        require(ForgeGeneratedEntity.pendingOwner(reloaded, pos), "unused chest omitted from open gate");
+        reloaded.getPersistentData().getCompound("irisworldgen:generated").putBoolean("loot", true);
+        var spent = BlockEntity.loadStatic(pos, state, reloaded.saveWithFullMetadata());
+        require(spent != null && ForgeGeneratedEntity.owns(spent, pos)
+                && !ForgeGeneratedEntity.pendingOwner(spent, pos), "spent chest replay after save");
+        require(!ForgeGeneratedEntity.owns(new net.minecraft.world.level.block.entity.ChestBlockEntity(pos, state), pos),
+                "new player chest owned");
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

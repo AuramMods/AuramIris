@@ -166,3 +166,19 @@ Other bundled components
 AuramMods relocated ASM, Caffeine, ConcurrentLinkedHashMap, Paralithic,
 toml4j, zt-zip and lz4-java into art.arcane.iris.shadow on 2026-12-28.
 The source companion records the original inputs and transformations.
+
+AuramIris 5.3.0 Studio source companion
+----------------------------------------
+The 5.3.0 Forge 47 release is paired with AuramTerrain 1.0.6, which is a
+separate mod. The matching Studio editor source is supplied in the source
+companion as the exact Studio revision
+8c2953629c908931c32347d971ad276f077238c3. Its verified archive has SHA-256
+290ac075813b0f43bbbb12555ef210fe67e0d53a27b2459a9368978b7622b673.
+
+Studio is distributed under GPLv3. The companion retains its LICENSE,
+the IrisDimensions public-domain dedication, the icon Apache notice and
+shape credits. The Forge web overlay contains ordered source patches and
+reproducible offline tooling. The overlay does not contain Minecraft or Forge
+jars, a compiled browser site, generated game outputs, caches or secrets.
+See AuramIris/adapters/forge1201/docs/release-sources.md and the packaged
+adapters/forge1201/tools/studio-web/README.md for the rebuild procedure.

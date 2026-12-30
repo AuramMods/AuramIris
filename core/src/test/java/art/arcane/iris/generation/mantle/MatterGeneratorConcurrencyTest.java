@@ -100,22 +100,27 @@ public class MatterGeneratorConcurrencyTest {
             }
         };
         TestMatterGenerator generator = fixture.generator(List.of(new MantlePass(List.of(component), 4, 0)));
-        CompletableFuture<Void> first = CompletableFuture.runAsync(
+        TestActor first = actor("matter-external-window-1",
                 () -> generator.generateMatter(0, 0, true, fixture.context));
-        CompletableFuture<Void> second = CompletableFuture.runAsync(
+        TestActor second = actor("matter-external-window-2",
                 () -> generator.generateMatter(32, 0, true, fixture.context));
         try {
-            await(admitted);
-            assertFalse(excess.await(300L, TimeUnit.MILLISECONDS));
+            first.start();
+            second.start();
+            awaitAdmission(admitted, maximum, started, startedOnDispatcher);
+            assertFalse("admitted=" + (maximum - admitted.getCount())
+                    + ", started=" + started.get() + ", dispatcher=" + startedOnDispatcher.get(),
+                    excess.await(300L, TimeUnit.MILLISECONDS));
             assertEquals(maximum, started.get());
             assertEquals(pooled, startedOnDispatcher.get());
             int claimed = activeClaims(fixture, 0, 4) + activeClaims(fixture, 32, 4);
-            assertTrue("claimed " + claimed, claimed >= maximum && claimed <= maximum + pooled + 1);
+            assertTrue("claimed " + claimed + ", admitted=" + (maximum - admitted.getCount())
+                    + ", started=" + started.get() + ", dispatcher=" + startedOnDispatcher.get(),
+                    claimed >= maximum && claimed <= maximum + pooled + 1);
             verify(fixture.mantle.getChunk(-4, -4), never()).release();
         } finally {
             release.countDown();
-            first.get(10L, TimeUnit.SECONDS);
-            second.get(10L, TimeUnit.SECONDS);
+            drain(first, second);
         }
         assertEquals(162, completed.get());
         assertEquals(0, activeClaims(fixture, 0, 4) + activeClaims(fixture, 32, 4));
@@ -262,23 +267,32 @@ public class MatterGeneratorConcurrencyTest {
             }
         };
         TestMatterGenerator generator = fixture.generator(List.of(new MantlePass(List.of(component), 1, 0)));
-        CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> {
-            assertTrue(held.tryClaim(ReservedFlag.OBJECT));
-            claimed.countDown();
-            await(releaseClaim);
-            held.completeClaim(ReservedFlag.OBJECT);
+        TestActor holder = actor("matter-inline-window-holder", () -> {
+            boolean ownsClaim = false;
+            try {
+                assertTrue(held.tryClaim(ReservedFlag.OBJECT));
+                ownsClaim = true;
+                claimed.countDown();
+                await(releaseClaim);
+            } finally {
+                if (ownsClaim) {
+                    held.completeClaim(ReservedFlag.OBJECT);
+                }
+            }
         });
-        await(claimed);
-        CompletableFuture<Void> generation = CompletableFuture.runAsync(
-                () -> generator.generateMatter(0, 0, false, fixture.context));
+        TestActor generation = null;
         try {
+            holder.start();
+            await(claimed);
+            generation = actor("matter-inline-window-caller",
+                    () -> generator.generateMatter(0, 0, false, fixture.context));
+            generation.start();
             Await.until("the five unclaimed chunks", Duration.ofSeconds(10L), () -> completed.size() == 5);
             assertFalse(generation.isDone());
         } finally {
             releaseClaim.countDown();
+            drain(holder, generation);
         }
-        holder.get(10L, TimeUnit.SECONDS);
-        generation.get(10L, TimeUnit.SECONDS);
         assertEquals(5, completed.size());
         assertTrue(held.isFlagged(ReservedFlag.OBJECT));
     }
@@ -851,24 +865,32 @@ public class MatterGeneratorConcurrencyTest {
             }
         };
         TestMatterGenerator generator = fixture.generator(List.of(new MantlePass(List.of(component), 0, 0)));
-        CompletableFuture<Void> first = CompletableFuture.runAsync(
+        TestActor first = actor("matter-slow-component-caller",
                 () -> generator.generateMatter(0, 0, true, fixture.context));
-        await(started);
         MatterGenerator.MatterTaskKey key = new MatterGenerator.MatterTaskKey(fixture.mantle, 0, 0, ReservedFlag.OBJECT);
-        MatterGenerator.MatterComponentTask task = MatterGenerator.IN_FLIGHT_COMPONENTS.get(key);
-        Future<?> submission = mock(Future.class);
-        when(submission.isDone()).thenAnswer(invocation -> {
-            polls.countDown();
-            return false;
-        });
-        task.setSubmission(submission);
-        CompletableFuture<Void> second = MultiBurst.burst.completeValueAsync(() -> {
-            generator.generateMatter(0, 0, true, fixture.context);
-            return null;
-        });
-        CompletableFuture<Void> timeout = CompletableFuture.runAsync(() -> task.await(0L));
-        CompletableFuture<Void> otherTimeout = CompletableFuture.runAsync(() -> task.await(0L));
+        MatterGenerator.MatterComponentTask task = null;
+        CompletableFuture<Void> second = null;
+        TestActor timeout = null;
+        TestActor otherTimeout = null;
         try {
+            first.start();
+            await(started);
+            task = MatterGenerator.IN_FLIGHT_COMPONENTS.get(key);
+            Future<?> submission = mock(Future.class);
+            when(submission.isDone()).thenAnswer(invocation -> {
+                polls.countDown();
+                return false;
+            });
+            task.setSubmission(submission);
+            second = MultiBurst.burst.completeValueAsync(() -> {
+                generator.generateMatter(0, 0, true, fixture.context);
+                return null;
+            });
+            MatterGenerator.MatterComponentTask runningTask = task;
+            timeout = actor("matter-slow-component-waiter-1", () -> runningTask.await(0L));
+            otherTimeout = actor("matter-slow-component-waiter-2", () -> runningTask.await(0L));
+            timeout.start();
+            otherTimeout.start();
             await(writersAcquired);
             await(warned);
             await(polls);
@@ -886,11 +908,17 @@ public class MatterGeneratorConcurrencyTest {
             assertEquals(1, runs.get());
         } finally {
             release.countDown();
+            if (task != null) {
+                task.finish(null);
+            }
+            try {
+                drain(first, timeout, otherTimeout);
+            } finally {
+                if (second != null) {
+                    second.get(5L, TimeUnit.SECONDS);
+                }
+            }
         }
-        timeout.get(5L, TimeUnit.SECONDS);
-        otherTimeout.get(5L, TimeUnit.SECONDS);
-        first.get(5L, TimeUnit.SECONDS);
-        second.get(5L, TimeUnit.SECONDS);
         verify(chunk, times(2)).release();
         assertFalse(MatterGenerator.IN_FLIGHT_COMPONENTS.containsKey(key));
     }
@@ -988,18 +1016,30 @@ public class MatterGeneratorConcurrencyTest {
             return true;
         });
         task.setSubmission(submission);
-        CompletableFuture<Void> helper = CompletableFuture.runAsync(() -> task.runIfQueued(null));
-        await(running);
-        CompletableFuture<Void> waiter = CompletableFuture.runAsync(
-                () -> task.await(MatterGenerator.COMPONENT_TASK_TIMEOUT_MS));
+        TestActor helper = actor("matter-component-helper", () -> task.runIfQueued(null));
+        AtomicBoolean waiterFinished = new AtomicBoolean();
+        TestActor waiter = actor("matter-component-waiter", () -> {
+            task.await(MatterGenerator.COMPONENT_TASK_TIMEOUT_MS);
+            waiterFinished.set(true);
+        });
+        boolean waiterStarted = false;
+        helper.start();
         try {
+            await(running);
+            waiter.start();
+            waiterStarted = true;
             await(polls);
-            assertFalse(waiter.isDone());
+            assertFalse(waiterFinished.get());
         } finally {
             release.countDown();
+            // Finish as a last-resort drain when a timed assertion fails before the helper reaches its finally block.
+            task.finish(null);
+            if (waiterStarted) {
+                drain(helper, waiter);
+            } else {
+                drain(helper);
+            }
         }
-        helper.get(5L, TimeUnit.SECONDS);
-        waiter.get(5L, TimeUnit.SECONDS);
         verify(submission, never()).cancel(anyBoolean());
     }
 
@@ -1051,6 +1091,95 @@ public class MatterGeneratorConcurrencyTest {
             return assertThrows(expectedFailure, () -> generation.get(5L, TimeUnit.SECONDS));
         } finally {
             MatterGenerator.IN_FLIGHT_COMPONENTS.remove(key, task);
+        }
+    }
+
+    private static TestActor actor(String name, Runnable action) {
+        return new TestActor(name, action);
+    }
+
+    private static void drain(TestActor... actors) {
+        Throwable failure = null;
+        boolean interrupted = false;
+        for (TestActor actor : actors) {
+            if (actor == null) {
+                continue;
+            }
+            try {
+                if (actor.join() && failure == null) {
+                    failure = new AssertionError("test-owned actor stranded: " + actor.name());
+                }
+            } catch (InterruptedException interruption) {
+                interrupted = true;
+                if (failure == null) {
+                    failure = interruption;
+                }
+            }
+            if (actor.failure() != null && failure == null) {
+                failure = actor.failure();
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (failure != null) {
+            if (failure instanceof AssertionError assertion) {
+                throw assertion;
+            }
+            throw new AssertionError("test-owned actor failed", failure);
+        }
+    }
+
+    private static final class TestActor {
+        private final Thread thread;
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private boolean started;
+
+        private TestActor(String name, Runnable action) {
+            thread = new Thread(() -> {
+                try {
+                    action.run();
+                } catch (Throwable throwable) {
+                    failure.compareAndSet(null, throwable);
+                }
+            }, name);
+        }
+
+        private void start() {
+            started = true;
+            thread.start();
+        }
+
+        private boolean join() throws InterruptedException {
+            if (!started) {
+                return false;
+            }
+            thread.join(5_000L);
+            return thread.isAlive();
+        }
+
+        private boolean isDone() {
+            return started && !thread.isAlive();
+        }
+
+        private String name() {
+            return thread.getName();
+        }
+
+        private Throwable failure() {
+            return failure.get();
+        }
+    }
+
+    private static void awaitAdmission(CountDownLatch admitted, int expected, AtomicInteger started,
+                                       AtomicInteger startedOnDispatcher) {
+        try {
+            assertTrue("admitted=" + (expected - admitted.getCount()) + "/" + expected
+                    + ", started=" + started.get() + ", dispatcher=" + startedOnDispatcher.get(),
+                    admitted.await(5L, TimeUnit.SECONDS));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(exception);
         }
     }
 

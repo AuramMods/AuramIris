@@ -34,6 +34,7 @@ import art.arcane.iris.pack.loading.IrisData;
 import art.arcane.iris.pack.value.IrisPosition;
 import art.arcane.iris.spi.IrisPlatforms;
 import art.arcane.iris.structure.layout.GroundWorks;
+import art.arcane.iris.structure.layout.IrisDungeonLayout;
 import art.arcane.iris.structure.layout.IrisLayoutPiece;
 import art.arcane.iris.structure.layout.IrisSiteLayout;
 import art.arcane.iris.structure.layout.IrisStructureLayout;
@@ -44,6 +45,7 @@ import art.arcane.iris.structure.layout.SitePattern;
 import art.arcane.iris.structure.layout.WallCorner;
 import art.arcane.iris.structure.nativegen.GenerationWritePolicy;
 import art.arcane.iris.structure.nativegen.ImportedFeaturePolicy;
+import art.arcane.iris.structure.nativegen.IrisNativeStructure;
 import art.arcane.iris.structure.object.IrisObject;
 import art.arcane.iris.structure.object.IrisStaticObjectLayer;
 import art.arcane.iris.structure.placement.IrisStructureLocator.LocateResult;
@@ -56,6 +58,7 @@ import art.arcane.volmlib.nativelib.terrain.structure.NativeStructureVolume;
 import art.arcane.volmlib.util.collection.KList;
 import art.arcane.volmlib.util.stream.ProceduralStream;
 import art.arcane.volmlib.util.stream.interpolation.Interpolated;
+import art.arcane.volmlib.util.structure.StructureTerrainMode;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -745,6 +748,98 @@ public class LayoutPlacementTest {
 
         assertEquals(CROWDED, crowded);
         assertEquals(APART, described(starts(engine)));
+    }
+
+    @Test
+    public void laterSpotsUseTheirOwnStructureOriginAndClearance() {
+        IrisStructurePlacement sites = spread().setSpacing(64).setSeparation(8).setStructures(new KList<>(CIRCLE, CAMP));
+        Engine engine = engine(sites);
+        long seed = engine.getSeedManager().getMantle();
+        Set<Integer> turns = new HashSet<>();
+        for (int cell : new int[]{-2, 0, 1}) {
+            List<int[]> spots = StructurePlacementGrid.spots(sites, cell * 64, -cell * 64, seed);
+            for (int[] spot : spots.reversed()) {
+                int x = spot[0];
+                int z = spot[1];
+                LayoutBounds bound = IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, 110);
+                if (Arrays.equals(spot, spots.getFirst())) {
+                    assertNull(bound);
+                    continue;
+                }
+                turns.add(StructurePlacementGrid.turn(sites, x, z, seed));
+                IrisStructureLocator.Start start = IrisStructureLocator.start(engine, sites, x, z);
+                assertNotNull(start);
+                int radius = 16 * start.structure().getMaxSizeChunks() + 110;
+                assertEquals(new LayoutBounds(start.x() - radius, start.z() - radius, start.x() + radius, start.z() + radius), bound);
+            }
+        }
+        assertEquals(Set.of(0, 1, 2), turns);
+    }
+
+    @Test
+    public void probingInReverseLeavesTheSameFallbackStanding() {
+        IrisStructurePlacement sites = spread().setSpacing(24).setSeparation(8);
+        Engine original = engineOnBrokenLand(sites);
+        Engine probed = engineOnBrokenLand(sites);
+        long seed = original.getSeedManager().getMantle();
+        for (int cx = -3; cx <= 3; cx++) {
+            for (int cz = -3; cz <= 3; cz++) {
+                List<int[]> spots = StructurePlacementGrid.spots(sites, cx * 24, cz * 24, seed);
+                int[] first = spots.getFirst();
+                if (resolve(original, first[0], first[1]) != null) {
+                    continue;
+                }
+                for (int[] spot : spots.reversed()) {
+                    IrisStructureLocator.fallbackSiteBounds(probed, sites, spot[0], spot[1], 110);
+                }
+                boolean found = false;
+                for (int[] spot : spots) {
+                    ResolvedPlacement expected = resolve(original, spot[0], spot[1]);
+                    ResolvedPlacement actual = resolve(probed, spot[0], spot[1]);
+                    if (expected == null) {
+                        assertNull(actual);
+                    } else {
+                        assertNotNull(actual);
+                        assertEquals(expected.structureKey(), actual.structureKey());
+                        assertEquals(expected.site().plan().bounds(), actual.site().plan().bounds());
+                        assertEquals(expected.rng().nextLong(), actual.rng().nextLong());
+                        found = true;
+                    }
+                }
+                if (found) {
+                    return;
+                }
+            }
+        }
+        throw new AssertionError("no refused first spot had a fallback");
+    }
+
+    @Test
+    public void unsupportedDrawsHaveNoShortcut() {
+        IrisStructurePlacement sites = spread().setSpacing(64).setSeparation(8);
+        Engine engine = engine(sites);
+        int[] spot = StructurePlacementGrid.spots(sites, -64, 0, engine.getSeedManager().getMantle()).get(1);
+        int x = spot[0];
+        int z = spot[1];
+        assertNotNull(IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, 0));
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, -1));
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, Integer.MAX_VALUE));
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, everywhere(1), x, z, 0));
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, spread().setAnchor(IrisStructureAnchorMode.HEIGHT_BAND), x, z, 0));
+        IrisStructurePlacement mixed = spread().setNativeStructures(new KList<>(new IrisNativeStructure()));
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, mixed, x, z, 0));
+        sites.getTerrain().setMode(StructureTerrainMode.ENCASE);
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, 0));
+        sites.getTerrain().setMode(StructureTerrainMode.SOURCE);
+        IrisStructure structure = engine.getData().load(IrisStructure.class, CIRCLE, false);
+        structure.setMaxSizeChunks(Integer.MAX_VALUE);
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, 0));
+        structure.setMaxSizeChunks(2).getLayout().setDungeon(new IrisDungeonLayout());
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, 0));
+        structure.getLayout().setSite(null);
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, 0));
+        structure.setLayout(null);
+        assertNull(IrisStructureLocator.fallbackSiteBounds(engine, sites, x, z, 0));
     }
 
     @Test

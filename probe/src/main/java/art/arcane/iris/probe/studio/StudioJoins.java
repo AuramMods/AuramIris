@@ -80,14 +80,15 @@ final class StudioJoins {
     }
 
     private static JsonObject recipe(String parts, boolean joined) {
+        String chain = IrisPlatforms.get().registries().blockOrNull("minecraft:iron_chain") == null ? "chain" : "iron_chain";
         return JsonParser.parseString("""
                 {"variants": 1, "joined": %s,
                  "materials": [
                    {"role": "rock", "block": "minecraft:stone", "rules": [{"face": "UP", "block": "minecraft:moss_block"}]},
                    {"role": "lamp", "block": "minecraft:glowstone"}, {"role": "leaf", "block": "minecraft:oak_leaves"},
-                   {"role": "chain", "block": "minecraft:iron_chain"}, {"role": "gap", "block": "minecraft:air"}],
+                   {"role": "chain", "block": "minecraft:%s"}, {"role": "gap", "block": "minecraft:air"}],
                  "parts": [%s]}
-                """.formatted(joined, parts)).getAsJsonObject();
+                """.formatted(joined, chain, parts)).getAsJsonObject();
     }
 
     /** Single blocks along a straight line that starts near the middle, close enough to touch. */

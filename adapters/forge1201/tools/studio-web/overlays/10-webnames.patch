@@ -1,0 +1,1001 @@
+diff --git a/app/lib/atlas.dart b/app/lib/atlas.dart
+--- a/app/lib/atlas.dart
++++ b/app/lib/atlas.dart
+@@ -2,6 +2,7 @@
+ import 'dart:math' as math;
+ import 'dart:typed_data';
+ 
++import 'block_upgrade.dart' show aliasBlockTextures, targetBlock;
+ import 'bundle.dart' show Blocks;
+ import 'entity_textures.dart';
+ import 'pixels.dart';
+@@ -96,7 +97,7 @@
+ 
+     alias('purpur_pillar', 'purpur_pillar_side');
+     alias('quartz_pillar', 'quartz_pillar_side');
+-    alias('chain', 'iron_chain');
++    aliasBlockTextures(images, _blocks);
+     alias('iron_chain', 'chain');
+     return images;
+   }
+diff --git a/app/lib/block_file.dart b/app/lib/block_file.dart
+--- a/app/lib/block_file.dart
++++ b/app/lib/block_file.dart
+@@ -2,6 +2,7 @@
+ import 'dart:typed_data';
+ 
+ import 'block_cut.dart';
++import 'block_upgrade.dart' show targetBlock;
+ import 'counted.dart';
+ import 'iris_engine.dart' show IrisObjectIO;
+ import 'iris_release.dart';
+@@ -157,7 +158,7 @@
+       }
+     }
+     for (final int id in order) {
+-      final String name = fullBlock(cut.palette[id]);
++      final String name = targetBlock(fullBlock(cut.palette[id]));
+       found.putIfAbsent(name, () => found.length);
+       counts[name] = (counts[name] ?? 0) + blocks[id];
+     }
+@@ -167,7 +168,7 @@
+   /// The place in [names] by the place in the palette of the cut, or 65535 for a block that is left out.
+   Uint16List get ids {
+     final Map<String, int> places = <String, int>{for (final (int id, String name) in names.indexed) name: id};
+-    return Uint16List.fromList(<int>[for (final String block in cut.palette) places[fullBlock(block)] ?? 65535]);
++    return Uint16List.fromList(<int>[for (final String block in cut.palette) places[targetBlock(fullBlock(block))] ?? 65535]);
+   }
+ }
+ 
+diff --git a/app/lib/block_upgrade.dart b/app/lib/block_upgrade.dart
+--- a/app/lib/block_upgrade.dart
++++ b/app/lib/block_upgrade.dart
+@@ -1,27 +1,47 @@
+-/// Block states as older versions of Minecraft saved them. The game renews them when it reads a file, but in the palette
+-/// of an object Iris only finds the names of today.
++/// Block states for Auram's Minecraft 1.20.1 registry (data version 3465).
+ library;
+ 
+-/// The changes in the game's own upgrade since 1.13, without names that no release had.
++/// Later spellings of the same vanilla blocks. Pack references must resolve first.
++const Map<String, String> blockAliases = <String, String>{
++  'minecraft:short_grass': 'minecraft:grass',
++  'minecraft:iron_chain': 'minecraft:chain',
++};
++
++/// Replace only the id. Keep the namespace of mods and the exact state suffix.
++String targetBlock(String state, [Map<String, String> aliases = blockAliases]) {
++  final int open = state.indexOf('[');
++  final String id = open < 0 ? state : state.substring(0, open);
++  final String? target = aliases[id.contains(':') ? id : 'minecraft:$id'];
++  if (target == null) return state;
++  return open < 0 ? target : '$target${state.substring(open)}';
++}
++
++/// Both indexed client media and imported resource packs can use the later texture names.
++void aliasBlockTextures<T extends Object>(Map<String, T> images, String folder) {
++  for (final MapEntry<String, String> alias in blockAliases.entries) {
++    final T? image = images['$folder${alias.key.split(':').last}.png'];
++    if (image != null) images['$folder${alias.value.split(':').last}.png'] ??= image;
++  }
++}
++
++/// Earlier vanilla names found in schematics and structures.
+ const Map<String, String> _renamed = <String, String>{
++  ...blockAliases,
+   'minecraft:sign': 'minecraft:oak_sign',
+   'minecraft:wall_sign': 'minecraft:oak_wall_sign',
+   'minecraft:grass_path': 'minecraft:dirt_path',
+-  'minecraft:grass': 'minecraft:short_grass',
+-  'minecraft:chain': 'minecraft:iron_chain',
+ };
+ 
+ /// The versions of the data from which a stone slab is not the smooth one, and from which redstone wire connects as today.
+ const int _roughSlabs = 1802, _wires = 2531;
+ const List<String> _sides = <String>['east', 'north', 'south', 'west'];
+ 
+-/// [state] from a file with the data [version] as the current game writes it. Without a version, only what the game does
+-/// not have any more changes.
++/// The file's [version] controls historical property changes, never the target registry.
+ String currentBlock(String state, [int? version]) {
+-  if (!state.startsWith('minecraft:')) return state;
++  final String target = targetBlock(state, _renamed);
++  if (target != state || !state.startsWith('minecraft:')) return target;
+   final int open = state.indexOf('[');
+   final String block = open < 0 ? state : state.substring(0, open), rest = open < 0 ? '' : state.substring(open);
+-  if (_renamed[block] case final String name) return '$name$rest';
+   if (block == 'minecraft:stone_slab') return version != null && version < _roughSlabs ? 'minecraft:smooth_stone_slab$rest' : state;
+   if (open < 0) return state;
+   final Map<String, String> values = <String, String>{
+@@ -30,8 +50,6 @@
+   switch (block) {
+     case 'minecraft:cauldron':
+       return values['level'] == null || values['level'] == '0' ? block : 'minecraft:water_cauldron$rest';
+-    case 'minecraft:creaking_heart' when values.containsKey('active'):
+-      values['creaking_heart_state'] = values.remove('active') == 'true' ? 'awake' : 'uprooted';
+     case 'minecraft:redstone_wire' when version != null && version < _wires:
+       bool leads(String side) => (values[side] ?? 'none') != 'none';
+       final bool across = leads('east') || leads('west'), along = leads('north') || leads('south');
+diff --git a/app/lib/geography.dart b/app/lib/geography.dart
+--- a/app/lib/geography.dart
++++ b/app/lib/geography.dart
+@@ -32,10 +32,10 @@
+ };
+ const groundCover = <String, (double, List<String>)>{
+   'Wildflowers': (.15, ['poppy', 'allium', 'dandelion', 'azure_bluet']),
+-  'Forest ferns': (.24, ['fern', 'short_grass']),
++  'Forest ferns': (.24, ['fern', 'grass']),
+   'Mushrooms': (.12, ['brown_mushroom', 'red_mushroom']),
+   'Desert scrub': (.055, ['dead_bush']),
+-  'Meadow grass': (.34, ['short_grass']),
++  'Meadow grass': (.34, ['grass']),
+   'Crimson roots': (.18, ['crimson_roots', 'crimson_fungus']),
+ };
+ Json coverRecipe(String name) {
+diff --git a/app/lib/hand_templates.dart b/app/lib/hand_templates.dart
+--- a/app/lib/hand_templates.dart
++++ b/app/lib/hand_templates.dart
+@@ -53,7 +53,7 @@
+     <String, dynamic>{
+       'on': <dynamic>['skin', 'joint'],
+       'at': 'ABOVE',
+-      'block': 'minecraft:short_grass',
++      'block': 'minecraft:grass',
+       'chance': .3,
+       'pattern': 'PATCHES',
+     },
+diff --git a/app/lib/library.dart b/app/lib/library.dart
+--- a/app/lib/library.dart
++++ b/app/lib/library.dart
+@@ -436,8 +436,7 @@
+     );
+   }
+ 
+-  String normalizeBlock(String value) =>
+-      value.split('[').first.replaceFirst('minecraft:', '');
++  String normalizeBlock(String value) => atlasName(value);
+   BlockAppearance appearance(String key, [Map<String, String>? data]) =>
+       resolveBlock(history == null ? null : pack, key, data);
+ 
+@@ -447,7 +446,7 @@
+   /// Without a namespace only a block of the pack has its name.
+   String blockId(String value) {
+     final String id = value.split('[').first;
+-    return id.contains(':') || packBlock(id) ? id : 'minecraft:$id';
++    return packBlock(id) ? id : targetBlock(id.contains(':') ? id : 'minecraft:$id');
+   }
+ 
+   /// The namespace tells a block of Minecraft from the one that replaces it.
+@@ -535,6 +534,13 @@
+         if (!packBlocksOnly || block.file != null) block.key,
+     ];
+     if (matches.remove(blockQuery)) matches.insert(0, blockQuery);
++    void selectBlock(String value) {
++      final String id = blockId(value);
++      if (id == selectedBlock) return;
++      widget.schemas.values.retainBlockStates(appearance(id).id, state);
++      selectedBlock = id;
++    }
++
+     final model = appearance(selectedBlock);
+     final props = widget.schemas.values.states(model.id);
+     final browseOnly = inspecting || draft == null && history == null;
+@@ -659,10 +665,7 @@
+         bar([
+           action(
+             'Select $blockQuery',
+-            () => setState(() {
+-              selectedBlock = blockQuery;
+-              state.clear();
+-            }),
++            () => setState(() => selectBlock(blockQuery)),
+           ),
+         ]),
+       if (side == 0) selection,
+@@ -683,10 +686,7 @@
+             width: size,
+             child: _Press(
+               blockName(id),
+-              () => setState(() {
+-                if (selectedBlock != id) state.clear();
+-                selectedBlock = id;
+-              }),
++              () => setState(() => selectBlock(id)),
+               active: selectedBlock == id,
+               fill: true,
+               padding: 3,
+diff --git a/app/lib/materials.dart b/app/lib/materials.dart
+--- a/app/lib/materials.dart
++++ b/app/lib/materials.dart
+@@ -1,6 +1,7 @@
+ import 'dart:math' as math;
+ 
+ import 'atlas.dart';
++import 'block_upgrade.dart' show targetBlock;
+ import 'cave_styles.dart';
+ import 'iris_values.dart';
+ import 'pack.dart';
+@@ -122,7 +123,9 @@
+ 
+ /// The block of [item], or [usual] where it names none.
+ String blockWithState(Json item, {String usual = missingBlock}) {
+-  final String name = item['block'] is String ? item['block'] as String : usual;
++  final String raw = item['block'] is String ? item['block'] as String : usual;
++  // A bare name can still refer to blocks/<name>.json.
++  final String name = raw.startsWith('minecraft:') ? targetBlock(raw) : raw;
+   if (item['data'] is! Map || item['data'].isEmpty) return name;
+   final data = blockStates(name, item['data']);
+   return '${name.split("[").first}[${data.entries.map((e) => "${e.key}=${e.value}").join(",")}]';
+@@ -160,7 +163,7 @@
+       break; // The document inspector reports the invalid definition.
+     }
+   }
+-  return BlockAppearance(id, states);
++  return BlockAppearance(targetBlock(id), states);
+ }
+ 
+ Json? resolveMaterial(Pack pack, dynamic item) {
+diff --git a/app/lib/mod_art.dart b/app/lib/mod_art.dart
+--- a/app/lib/mod_art.dart
++++ b/app/lib/mod_art.dart
+@@ -1,7 +1,7 @@
+ part of 'atlas.dart';
+ 
+ /// What an [Atlas] calls [block]: its id without states, and without the namespace of the game.
+-String atlasName(String block) => _plain(block.split('[').first);
++String atlasName(String block) => _plain(targetBlock(block.split('[').first));
+ 
+ String _plain(String id) => id.startsWith('minecraft:') ? id.substring('minecraft:'.length) : id;
+ 
+diff --git a/app/lib/mod_blocks.dart b/app/lib/mod_blocks.dart
+--- a/app/lib/mod_blocks.dart
++++ b/app/lib/mod_blocks.dart
+@@ -2,6 +2,7 @@
+ library;
+ 
+ import 'atlas.dart' show Json;
++import 'block_upgrade.dart' show targetBlock;
+ import 'land_files.dart' show featureKey;
+ import 'mod_content.dart';
+ import 'mod_json.dart';
+@@ -19,8 +20,8 @@
+ 
+ /// The id of a block state in any of the forms of Minecraft, or null.
+ String? blockId(Object? state) => switch (state) {
+-  final String id when id.isNotEmpty && !id.startsWith('#') => fullId(id),
+-  {'Name': final String id} || {'id': final String id} => fullId(id),
++  final String id when id.isNotEmpty && !id.startsWith('#') => targetBlock(fullId(id)),
++  {'Name': final String id} || {'id': final String id} => targetBlock(fullId(id)),
+   _ => null,
+ };
+ 
+diff --git a/app/lib/mod_shape_blocks.dart b/app/lib/mod_shape_blocks.dart
+--- a/app/lib/mod_shape_blocks.dart
++++ b/app/lib/mod_shape_blocks.dart
+@@ -133,7 +133,8 @@
+     return switch (property) {
+       'axis' => _axis.contains(id),
+       'facing' => _turnsUp.hasMatch(name) || name.endsWith('_stairs') || (wallBlocks[id] != null && wallTurns[wallBlocks[id]!].sides['north']!.containsKey('facing')),
+-      'waterlogged' => RegExp(r'(_slab|_stairs|_wall|_fence|_bud|_cluster|_leaves|pointed_dripstone|_spike|icicle|_trapdoor|_chain|lantern|_bars|_pane|ladder)$').hasMatch(name),
++      'waterlogged' => id == 'minecraft:chain' ||
++          RegExp(r'(_slab|_stairs|_wall|_fence|_bud|_cluster|_leaves|pointed_dripstone|_spike|icicle|_trapdoor|_chain|lantern|_bars|_pane|ladder)$').hasMatch(name),
+       _ => false,
+     };
+   }
+diff --git a/app/lib/mod_shape_templates.dart b/app/lib/mod_shape_templates.dart
+--- a/app/lib/mod_shape_templates.dart
++++ b/app/lib/mod_shape_templates.dart
+@@ -6,6 +6,7 @@
+ import 'dart:typed_data';
+ 
+ import 'atlas.dart' show Json;
++import 'block_upgrade.dart' show targetBlock;
+ import 'materials.dart' show turnedBlock;
+ import 'mod_jar.dart';
+ import 'mod_json.dart';
+@@ -59,7 +60,7 @@
+     final Map<String, Nbt> fields = _fields(tag);
+     final Object? id = (fields['Name'] ?? fields['id'])?.value;
+     if (id is! String) throw const FormatException();
+-    return stateOf(fullId(id), <String, String>{
++    return stateOf(targetBlock(fullId(id)), <String, String>{
+       for (final MapEntry<String, Nbt> value in _fields(fields['Properties'] ?? fields['properties']).entries) value.key: '${value.value.value}',
+     });
+   }
+@@ -254,7 +255,7 @@
+   static const Map<String, String> _whole = <String, String>{
+     'cobblestone': 'blackstone', 'mossy_cobblestone': 'blackstone', 'stone': 'polished_blackstone', 'stone_bricks': 'polished_blackstone_bricks',
+     'mossy_stone_bricks': 'polished_blackstone_bricks', 'chiseled_stone_bricks': 'chiseled_polished_blackstone',
+-    'cracked_stone_bricks': 'cracked_polished_blackstone_bricks', 'iron_bars': 'iron_chain', 'smooth_stone_slab': 'polished_blackstone_slab',
++    'cracked_stone_bricks': 'cracked_polished_blackstone_bricks', 'iron_bars': 'chain', 'smooth_stone_slab': 'polished_blackstone_slab',
+   };
+ 
+   static String _blackened(String state) {
+@@ -264,7 +265,7 @@
+     final String id = whole ?? '${const <String, String>{'cobblestone': 'blackstone', 'stone': 'polished_blackstone'}[part![1]] ?? 'polished_blackstone_brick'}_${part[2]}';
+     return stateOf('minecraft:$id', <String, String>{
+       for (final MapEntry<String, String> value in valuesOf(state).entries)
+-        if (const <String>{'facing', 'half', 'type'}.contains(value.key)) value.key: value.value,
++        if (const <String>{'facing', 'half', 'type', 'waterlogged'}.contains(value.key)) value.key: value.value,
+     });
+   }
+ }
+diff --git a/app/lib/mod_tree_world.dart b/app/lib/mod_tree_world.dart
+--- a/app/lib/mod_tree_world.dart
++++ b/app/lib/mod_tree_world.dart
+@@ -187,7 +187,7 @@
+ 
+   static const Set<String> _soft = <String>{
+     'minecraft:vine', 'minecraft:glow_lichen', 'minecraft:leaf_litter', 'minecraft:hanging_roots', 'minecraft:shelf_mushroom',
+-    'minecraft:pale_moss_carpet', 'minecraft:water', 'minecraft:short_grass', 'minecraft:fern',
++    'minecraft:pale_moss_carpet', 'minecraft:water', 'minecraft:grass', 'minecraft:short_grass', 'minecraft:fern',
+   };
+ 
+   /// Whether a tree grows through it.
+diff --git a/app/lib/mojang_assets.dart b/app/lib/mojang_assets.dart
+--- a/app/lib/mojang_assets.dart
++++ b/app/lib/mojang_assets.dart
+@@ -4,6 +4,7 @@
+ 
+ import 'package:crypto/crypto.dart';
+ 
++import 'block_upgrade.dart' show aliasBlockTextures;
+ import 'bundle.dart' show BlockTable, Blocks;
+ import 'inflate.dart';
+ 
+@@ -67,6 +68,7 @@
+     for (final MapEntry<String, dynamic> alias in (data['aliases'] as Map<String, dynamic>? ?? const <String, dynamic>{}).entries) {
+       textures[root + alias.key] = textures[root + (alias.value as String)]!;
+     }
++    aliasBlockTextures(textures, '${root}textures/block/');
+     return MediaIndex._(data['version'] as String, url, spans, textures, models);
+   }
+ }
+diff --git a/app/lib/object_build.dart b/app/lib/object_build.dart
+--- a/app/lib/object_build.dart
++++ b/app/lib/object_build.dart
+@@ -42,13 +42,7 @@
+ }
+ 
+ /// [state] under the name that its block has in [renamed].
+-String currentState(String state, Map<String, String> renamed) {
+-  final String block = state.split('[').first;
+-  return switch (renamed[block]) {
+-    final String name => '$name${state.substring(block.length)}',
+-    null => state,
+-  };
+-}
++String currentState(String state, Map<String, String> renamed) => targetBlock(state, renamed);
+ 
+ Map<String, int> _count(ObjectFile file) {
+   final List<int> counts = List<int>.filled(file.palette.length, 0);
+diff --git a/app/lib/object_import.dart b/app/lib/object_import.dart
+--- a/app/lib/object_import.dart
++++ b/app/lib/object_import.dart
+@@ -4,6 +4,7 @@
+ 
+ import 'dart:typed_data';
+ 
++import 'block_upgrade.dart' show blockAliases;
+ import 'iris_data.dart' show Registries;
+ import 'iris_options.dart' show renamedBlocks;
+ import 'object_build.dart';
+@@ -79,8 +80,9 @@
+ 
+ /// The names that Iris replaces because [registries] only has the other one.
+ Map<String, String> renamedIn(Registries registries) => <String, String>{
+-  for (final MapEntry<String, String> each in renamedBlocks.entries)
+-    if (registries.states(each.key) == null && registries.states(each.value) != null) each.key: each.value,
++  for (final MapEntry<String, String> each in <String, String>{...renamedBlocks, ...blockAliases}.entries)
++    if (!blockAliases.containsKey(each.value) && registries.states(each.key) == null && registries.states(each.value) != null)
++      each.key: each.value,
+ };
+ 
+ /// How often the blocks of [states] appear that [registries] does not have, and the states
+diff --git a/app/lib/resource_facts.dart b/app/lib/resource_facts.dart
+--- a/app/lib/resource_facts.dart
++++ b/app/lib/resource_facts.dart
+@@ -90,7 +90,7 @@
+       text: '$path  /  ${trailLabel(trail)}   $text',
+       at: (file: path, trail: <dynamic>[...trail, ...steps]),
+     );
+-    final Map<String, List<String>>? states = registries.states(block.split('[').first);
++    final Map<String, List<String>>? states = registries.states(targetBlock(block.split('[').first));
+     if (states == null) {
+       yield warn('$block is outside the block catalog', <dynamic>['block']);
+       return;
+diff --git a/app/lib/resources.dart b/app/lib/resources.dart
+--- a/app/lib/resources.dart
++++ b/app/lib/resources.dart
+@@ -4,6 +4,7 @@
+ import 'dart:typed_data';
+ 
+ import 'atlas.dart';
++import 'block_upgrade.dart' show targetBlock;
+ import 'choices.dart';
+ import 'image_map.dart';
+ import 'iob.dart' show objectBlocks;
+diff --git a/app/lib/setting_values.dart b/app/lib/setting_values.dart
+--- a/app/lib/setting_values.dart
++++ b/app/lib/setting_values.dart
+@@ -1,4 +1,5 @@
+ import 'atlas.dart';
++import 'block_upgrade.dart' show targetBlock;
+ import 'choices.dart';
+ import 'image_map.dart';
+ import 'iris_data.dart';
+@@ -118,7 +119,8 @@
+   }
+ 
+   /// Without a list nothing is unknown.
+-  static bool _has(Registries lists, String key, String id) => lists.ids(key).isEmpty || lists.has(key, id);
++  static bool _has(Registries lists, String key, String id) =>
++      lists.ids(key).isEmpty || lists.has(key, key == 'block' ? targetBlock(id) : id);
+ 
+   Choices blocks(ResourceIndex index) => _blocks[index] ??= Choices(
+     () => <Choice>[for (final String id in registries.ids('block')) Choice(id)],
+@@ -290,9 +292,15 @@
+   /// The values of each property of [block].
+   Map<String, Set<String>> states(String block) => <String, Set<String>>{
+     for (final MapEntry<String, List<String>> entry
+-        in (registries.states(block.split('[').first) ?? const <String, List<String>>{}).entries)
++        in (registries.states(targetBlock(block.split('[').first)) ?? const <String, List<String>>{}).entries)
+       entry.key: entry.value.toSet(),
+   };
++
++  /// Keep only explicit values supported by the newly selected material.
++  void retainBlockStates(String block, Map<String, String> selected) {
++    final Map<String, Set<String>> allowed = states(block);
++    selected.removeWhere((key, value) => !(allowed[key]?.contains(value) ?? false));
++  }
+ 
+   Iterable<String> _provided(String key, SettingLocation at, Object? document) {
+     final LiveCatalog? server = _server;
+diff --git a/app/lib/studio.dart b/app/lib/studio.dart
+--- a/app/lib/studio.dart
++++ b/app/lib/studio.dart
+@@ -13,6 +13,7 @@
+ import 'assets_unavailable.dart';
+ import 'block_cut.dart';
+ import 'block_request.dart';
++import 'block_upgrade.dart' show targetBlock;
+ import 'counted.dart';
+ import 'creation.dart';
+ import 'land_choice.dart';
+diff --git a/app/lib/water.dart b/app/lib/water.dart
+--- a/app/lib/water.dart
++++ b/app/lib/water.dart
+@@ -68,7 +68,7 @@
+     'chance': .15,
+     'palette': [
+       {'block': 'minecraft:fern'},
+-      {'block': 'minecraft:short_grass'},
++      {'block': 'minecraft:grass'},
+     ],
+   },
+ };
+diff --git a/app/lib/world_profiles.dart b/app/lib/world_profiles.dart
+--- a/app/lib/world_profiles.dart
++++ b/app/lib/world_profiles.dart
+@@ -206,7 +206,7 @@
+       {'chance': .09, ...Creation.palette('allium')},
+     ],
+     Foundation.standard => [
+-      {'chance': .19, ...Creation.palette('short_grass')},
++      {'chance': .19, ...Creation.palette('grass')},
+     ],
+     Foundation.underworld => [
+       {'chance': .12, ...Creation.palette('crimson_roots')},
+diff --git a/app/test/block_file_test.dart b/app/test/block_file_test.dart
+--- a/app/test/block_file_test.dart
++++ b/app/test/block_file_test.dart
+@@ -90,6 +90,24 @@
+ }
+ 
+ void main() {
++  test('the writer coalesces aliases without moving cells or renaming mod blocks', () {
++    const List<String> source = <String>[
++      'grass', 'minecraft:short_grass', 'iron_chain[axis=x,waterlogged=true]', 'minecraft:chain[axis=x,waterlogged=true]', 'test:chain[axis=z]',
++    ];
++    final BlockCut cut = BlockCut(
++      width: source.length, height: 1, length: 1, x: 0, y: 0, z: 0, palette: source,
++      runs: Uint32List.fromList([0, 1 << 16, 2 << 16, 3 << 16, 4 << 16]),
++      offsets: Uint32List.fromList([0, 1, 2, 3, 4, 5]), tiles: const <BlockTile>[],
++    );
++    final ReadSchematic read = ReadSchematic(_schematic(cut));
++    expect(read.root['DataVersion'], 3465);
++    expect(read.root['PaletteMax'], 3);
++    final List<String> expected = <String>['minecraft:grass', 'minecraft:grass', source[3], source[3], source[4]];
++    expect([for (int x = 0; x < source.length; x++) read.block(x, 0, 0)], expected);
++    final Model model = FixedObject.read(_object(cut)).model;
++    expect({for (final Voxel v in model.voxels) v.x + 2: v.block}, expected.asMap());
++  });
++
+   test('a schematic has the bytes that the format asks for', () {
+     // Two columns: stone below air, and a slab on top of a gap.
+     final BlockCut cut = RegionVolume.model(_model(<(int, int, int), String>{
+diff --git a/app/test/block_models_test.dart b/app/test/block_models_test.dart
+--- a/app/test/block_models_test.dart
++++ b/app/test/block_models_test.dart
+@@ -237,7 +237,7 @@
+       expect(to - from, lessThan(.45), reason: wall.key);
+     }
+     for (final String axis in <String>['x', 'y', 'z']) {
+-      final Iterable<ShapePlane> faces = atlas.shape('iron_chain', <String, String>{'axis': axis})!.planes;
++      final Iterable<ShapePlane> faces = atlas.shape('chain', <String, String>{'axis': axis})!.planes;
+       double long(double Function(ShapePlane) u, double Function(ShapePlane) v) =>
+           faces.map((ShapePlane face) => u(face).abs() + v(face).abs()).reduce(math.max);
+       final Map<String, double> spans = <String, double>{
+diff --git a/app/test/block_upgrade_test.dart b/app/test/block_upgrade_test.dart
+--- a/app/test/block_upgrade_test.dart
++++ b/app/test/block_upgrade_test.dart
+@@ -1,17 +1,33 @@
+ import 'package:iris_studio/block_upgrade.dart';
+ import 'package:test/test.dart';
+ 
+-/// Data versions of Minecraft 1.13, 1.14, 1.16.5 and 1.21.4. What to expect comes from the game's own upgrade to 26.4.1.
+-const int _v13 = 1519, _v14 = 1952, _v16 = 2586, _v21 = 4189;
++/// Source versions of Minecraft 1.13, 1.14, 1.16.5, 1.20.1 and 1.21.4.
++const int _v13 = 1519, _v14 = 1952, _v16 = 2586, _v20 = 3465, _v21 = 4189;
+ 
+ void main() {
+-  test('renamed blocks have their name of today', () {
+-    expect(currentBlock('minecraft:grass', _v16), 'minecraft:short_grass');
++  test('the source version never upgrades a 1.20.1 name away from its registry', () {
++    for (final int? version in <int?>[null, _v16, _v20, _v21, 4500]) {
++      for (final String name in ['grass', 'short_grass']) {
++        expect(currentBlock('minecraft:$name', version), 'minecraft:grass');
++      }
++      for (final String axis in ['x', 'y', 'z']) {
++        for (final bool wet in [false, true]) {
++          final String suffix = '[waterlogged=$wet,axis=$axis]';
++          final String registered = 'minecraft:chain$suffix';
++          expect(currentBlock(registered, version), registered);
++          expect(currentBlock('minecraft:iron_chain$suffix', version), registered);
++          expect(currentBlock('iron_chain$suffix', version), registered);
++        }
++      }
++    }
++    expect(currentBlock('minecraft:chain'), 'minecraft:chain');
++    expect(currentBlock('short_grass'), 'minecraft:grass');
++  });
++
++  test('pre-1.20.1 aliases still resolve with their properties', () {
+     expect(currentBlock('minecraft:grass_path', _v16), 'minecraft:dirt_path');
+-    expect(currentBlock('minecraft:chain[axis=x,waterlogged=false]', _v21), 'minecraft:iron_chain[axis=x,waterlogged=false]');
+     expect(currentBlock('minecraft:wall_sign[facing=north,waterlogged=false]', _v13), 'minecraft:oak_wall_sign[facing=north,waterlogged=false]');
+     expect(currentBlock('minecraft:sign[rotation=3]', _v13), 'minecraft:oak_sign[rotation=3]');
+-    expect(currentBlock('minecraft:chain'), 'minecraft:iron_chain');
+   });
+ 
+   test('a stone slab is only the smooth one in files that are old enough', () {
+@@ -41,9 +57,13 @@
+     expect(currentBlock(wire('east=none,north=none,power=0,south=none,west=none'), _v16), wire('east=none,north=none,power=0,south=none,west=none'));
+   });
+ 
+-  test('a creaking heart says how awake it is', () {
+-    expect(currentBlock('minecraft:creaking_heart[active=true,axis=y]', _v21), 'minecraft:creaking_heart[axis=y,creaking_heart_state=awake]');
+-    expect(currentBlock('minecraft:creaking_heart[active=false,axis=y]', _v21), 'minecraft:creaking_heart[axis=y,creaking_heart_state=uprooted]');
++  test('unknown future blocks and similarly named mods keep their own state', () {
++    for (final String state in const <String>[
++      'minecraft:creaking_heart[active=true,axis=y]', 'minecraft:grass_block[snowy=true]', 'minecraft:chain_command_block[facing=up]',
++      'test:short_grass', 'test:grass', 'test:iron_chain[axis=z,waterlogged=true]', 'test:chain[axis=x]', 'test:sign[rotation=2]',
++    ]) {
++      expect(currentBlock(state, _v21), state);
++    }
+   });
+ 
+   test('everything else stays, also blocks of mods', () {
+diff --git a/app/test/cave_dressing_test.dart b/app/test/cave_dressing_test.dart
+--- a/app/test/cave_dressing_test.dart
++++ b/app/test/cave_dressing_test.dart
+@@ -184,7 +184,7 @@
+           _blocks(<String>['minecraft:short_grass'], <String, dynamic>{'chance': 1, 'headroom': <String, dynamic>{'min': 4, 'max': 7}}),
+         ],
+       }, space: _room(roof: roof));
+-      expect(room.block(7, 4, 7) == 'minecraft:short_grass', grows, reason: 'roof $roof');
++      expect(room.block(7, 4, 7) == 'minecraft:grass', grows, reason: 'roof $roof');
+     }
+   });
+ 
+diff --git a/app/test/iris_shapes_test.dart b/app/test/iris_shapes_test.dart
+--- a/app/test/iris_shapes_test.dart
++++ b/app/test/iris_shapes_test.dart
+@@ -70,6 +70,22 @@
+ void main() {
+   final Map<String, Uint8List> shapes = repositoryBundle('..', 'iris/shapes');
+   final Atlas atlas = Atlas(shapes, _images(shapes), sourceLabel: 'fixture');
++
++  test('the 1.20.1 browser atlas resolves native and aliased grass and chain', () {
++    expect(atlasName('test:iron_chain[axis=x]'), 'test:iron_chain');
++    for (final String id in ['minecraft:grass', 'short_grass']) {
++      expect(atlasName(id), 'grass');
++      expect(atlas.shape(atlasName(id), const {})!.hasPlanes, isTrue);
++    }
++    for (final String id in ['minecraft:chain', 'minecraft:iron_chain[axis=z]']) {
++      expect(atlasName(id), 'chain');
++      for (final String axis in ['x', 'y', 'z']) {
++        final shape = atlas.shape(atlasName(id), {'axis': axis, 'waterlogged': 'true'})!;
++        expect(shape.hasPlanes, isTrue);
++        expect(shape.wet, isTrue);
++      }
++    }
++  });
+ 
+   test('every face lies where Iris draws it', () {
+     final List<Object?> golden = jsonDecode(File('../build/iris/golden/shapes.json').readAsStringSync()) as List<Object?>;
+diff --git a/app/test/item_pictures_test.dart b/app/test/item_pictures_test.dart
+--- a/app/test/item_pictures_test.dart
++++ b/app/test/item_pictures_test.dart
+@@ -81,7 +81,7 @@
+     expect(water[2], greaterThan(water[0]));
+     expect(drawn('tipped_arrow')!.rgba, isNot(sprite('tipped_arrow_base').rgba));
+     expect(colour(drawn('oak_leaves')!)[1], greaterThan(.4));
+-    expect(colour(drawn('short_grass')!)[1], greaterThan(.4));
++    expect(colour(drawn('grass')!)[1], greaterThan(.4));
+   });
+ 
+   test('a loot entry colours leather and shields', () {
+diff --git a/app/test/materials_test.dart b/app/test/materials_test.dart
+--- a/app/test/materials_test.dart
++++ b/app/test/materials_test.dart
+@@ -13,6 +13,19 @@
+             ..key = 'layers'
+             ..name = 'Layers')
+           .build();
++  test('preview resolves local blocks before vanilla aliases and keeps explicit state overrides', () {
++    final input = pack
++        .write('blocks/iron_chain.json', {'block': 'test:iron_chain[axis=z]'})
++        .write('blocks/link.json', {'block': 'minecraft:iron_chain[axis=x]', 'data': {'waterlogged': true}});
++    expect(resolveBlock(input, 'iron_chain').key, 'test:iron_chain[axis=z]');
++    expect(resolveBlock(input, 'link[axis=y]').key, 'minecraft:chain[axis=y,waterlogged=true]');
++    expect(resolveBlock(input, 'short_grass').key, 'minecraft:grass');
++    expect(resolveBlock(input, 'test:short_grass').key, 'test:short_grass');
++    expect(blockWithState({'block': 'minecraft:iron_chain[axis=x]', 'data': {'waterlogged': true}}),
++        'minecraft:chain[axis=x,waterlogged=true]');
++    expect(input.read('blocks/link.json')['block'], 'minecraft:iron_chain[axis=x]');
++  });
++
+   test('all material presets produce independent textured layer stacks', () {
+     for (final name in materialPresets.keys) {
+       final layers = materialLayers(name);
+diff --git a/app/test/mod_art_test.dart b/app/test/mod_art_test.dart
+--- a/app/test/mod_art_test.dart
++++ b/app/test/mod_art_test.dart
+@@ -32,6 +32,9 @@
+   test('an atlas calls blocks by their id, without the namespace of the game', () {
+     expect(atlasName('minecraft:oak_log[axis=x]'), 'oak_log');
+     expect(atlasName('stone'), 'stone');
++    expect(atlasName('minecraft:iron_chain[axis=x]'), 'chain');
++    expect(atlasName('short_grass'), 'grass');
++    expect(atlasName('test:iron_chain[axis=x]'), 'test:iron_chain');
+     expect(atlasName('tinker:tin_lamp[lit=true]'), 'tinker:tin_lamp');
+   });
+ 
+diff --git a/app/test/mod_shape_random_test.dart b/app/test/mod_shape_random_test.dart
+--- a/app/test/mod_shape_random_test.dart
++++ b/app/test/mod_shape_random_test.dart
+@@ -25,7 +25,7 @@
+     for (final String each in <String>['sand', 'red_sand', 'gravel', 'white_concrete_powder', 'stone', 'oak_sign', 'cobweb', 'oak_leaves', 'mud']) {
+       expect(isSolid('minecraft:$each'), isTrue, reason: each);
+     }
+-    for (final String each in <String>['snow[layers=8]', 'short_grass', 'rail', 'torch', 'water[level=0]', 'red_carpet']) {
++    for (final String each in <String>['snow[layers=8]', 'grass', 'short_grass', 'rail', 'torch', 'water[level=0]', 'red_carpet']) {
+       expect(isSolid('minecraft:$each'), isFalse, reason: each);
+     }
+     expect(isReplaceable('minecraft:snow[layers=5]'), isTrue);
+diff --git a/app/test/mod_shape_templates_test.dart b/app/test/mod_shape_templates_test.dart
+--- a/app/test/mod_shape_templates_test.dart
++++ b/app/test/mod_shape_templates_test.dart
+@@ -45,6 +45,18 @@
+     final ShapeWorld world = await build(template('test:row', rotations: <String>['none']), <String, Object>{'data/test/structure/row.nbt': row});
+     expect(cellsOf(world), <Spot, String>{(-1, 0, 0): 'test:log[axis=x]', (0, 0, 0): 'test:log[axis=x]', (1, 0, 0): 'minecraft:chest[facing=north]'});
+     expect(world.tile(1, 0, 0)!['LootTable']!.value, 'test:loot');
++  });
++
++  test('a template and its blackstone processor keep only shared chain properties', () async {
++    final Uint8List file = templateFile(3, 1, 1, <String>[
++      'minecraft:iron_chain[axis=z,waterlogged=true]', 'minecraft:iron_bars[north=true,waterlogged=true]', 'test:iron_chain[axis=x]',
++    ], <(int, int, int, int, Map<String, Nbt>?)>[(0, 0, 0, 0, null), (1, 0, 0, 1, null), (2, 0, 0, 2, null)]);
++    final Json feature = template('test:links', rotations: ['none'], processors: <Json>[{'processor_type': 'minecraft:blackstone_replace'}]);
++    final ShapeWorld world = await build(feature, <String, Object>{'data/test/structures/links.nbt': file});
++    expect(cellsOf(world), <Spot, String>{
++      (-1, 0, 0): 'minecraft:chain[axis=z,waterlogged=true]', (0, 0, 0): 'minecraft:chain[waterlogged=true]', (1, 0, 0): 'test:iron_chain[axis=x]',
++    });
++    expect(ShapeBlocks(ModLand.none, null).has('minecraft:chain', 'waterlogged'), isTrue);
+   });
+ 
+   test('A template turns with its blocks', () async {
+diff --git a/app/test/mod_structure_rules_test.dart b/app/test/mod_structure_rules_test.dart
+--- a/app/test/mod_structure_rules_test.dart
++++ b/app/test/mod_structure_rules_test.dart
+@@ -59,18 +59,18 @@
+     expect(found.chance, isFalse);
+   });
+ 
+-  test('a mod for an older version can use the names of its time', () async {
+-    final TemplateRules found = await read(<Json>[
+-      rules(<Json>[
+-        rule(block('minecraft:grass'), 'minecraft:chain[axis=y]'),
++  test('structure rules use 1.20.1 names on both sides', () async {
++    final TemplateRules found = await read(<Json>[
++      rules(<Json>[
++        rule(block('minecraft:short_grass'), 'minecraft:iron_chain[axis=y,waterlogged=true]'),
+         rule(block('minecraft:stone'), const <String, dynamic>{'Name': 'minecraft:grass_path'}),
+       ]),
+     ]);
+-    expect(found.apply(<PlacedBlock>[at(0, 'minecraft:short_grass'), at(1, 'minecraft:stone')], 1).map((PlacedBlock b) => b.state), <String>[
+-      'minecraft:iron_chain[axis=y]',
++    expect(found.apply(<PlacedBlock>[at(0, 'minecraft:grass'), at(1, 'minecraft:stone')], 1).map((PlacedBlock b) => b.state), <String>[
++      'minecraft:chain[axis=y,waterlogged=true]',
+       'minecraft:dirt_path',
+     ]);
+-    expect('${found.edits}', allOf(contains('minecraft:short_grass'), contains('minecraft:iron_chain'), contains('minecraft:dirt_path')));
++    expect('${found.edits}', allOf(contains('minecraft:grass'), contains('minecraft:chain'), contains('minecraft:dirt_path')));
+   });
+ 
+   test('chances follow the numbers, and one block draws the same number in every processor', () async {
+diff --git a/app/test/mod_structure_template_test.dart b/app/test/mod_structure_template_test.dart
+--- a/app/test/mod_structure_template_test.dart
++++ b/app/test/mod_structure_template_test.dart
+@@ -27,13 +27,13 @@
+     ]);
+   });
+ 
+-  test('blocks have the names of today', () {
++  test('templates and jigsaws use 1.20.1 block names', () {
+     final StructureTemplate template = StructureTemplate.read(templateOf(3, 1, 1, <Cell, Object>{
+-      (0, 0, 0): 'minecraft:chain[axis=y]',
++      (0, 0, 0): 'minecraft:iron_chain[axis=y]',
+       (1, 0, 0): 'minecraft:cauldron[level=0]',
+       (2, 0, 0): const Joint('west_up', becomes: 'minecraft:grass_path'),
+     }))!;
+-    expect(template.blocks.map((TemplateBlock b) => template.palettes.single[b.state]), <String>['minecraft:iron_chain[axis=y]', 'minecraft:cauldron', 'minecraft:dirt_path']);
++    expect(template.blocks.map((TemplateBlock b) => template.palettes.single[b.state]), <String>['minecraft:chain[axis=y]', 'minecraft:cauldron', 'minecraft:dirt_path']);
+   });
+ 
+   test('a jigsaw becomes its final block and keeps where it leads', () {
+diff --git a/app/test/mojang_assets_test.dart b/app/test/mojang_assets_test.dart
+--- a/app/test/mojang_assets_test.dart
++++ b/app/test/mojang_assets_test.dart
+@@ -173,6 +173,35 @@
+     });
+   }
+ 
++  test('newer resource pack textures fill missing grass and chain images without replacing native files', () {
++    const String block = '${_textures}block/';
++    for (final (String name, String alias) in [('grass', 'short_grass'), ('chain', 'iron_chain')]) {
++      final Uint8List other = _png(10), original = _png(80);
++      final images = <String, Uint8List>{'$block$alias.png': other};
++      expect(Atlas.gameImages(images)['$block$name.png'], same(other));
++      images['$block$name.png'] = original;
++      expect(Atlas.gameImages(images)['$block$name.png'], same(original));
++    }
++  });
++
++  test('the browser reads newer texture names even in a prebuilt index without aliases', () {
++    final MediaIndex index = MediaIndex.read({'index.json': utf8.encode(jsonEncode({
++      'version': 'fixture', 'url': _client.toString(),
++      'spans': [
++        {
++          'start': 0, 'end': 2, 'sha256': 'fixture',
++          'files': [
++            ['textures/block/short_grass.png', 0, 1, true],
++            ['textures/block/iron_chain.png', 0, 1, true],
++          ],
++        },
++      ],
++    }))});
++    final MojangMedia media = MojangMedia(index, [Uint8List.fromList([17, 29])]);
++    expect(media.textures['${_textures}block/grass.png'], [17]);
++    expect(media.textures['${_textures}block/chain.png'], [29]);
++  });
++
+   test('an index may only point at Mojang', () {
+     expect(
+       () => MediaIndex.read(indexClient(version: '9.9', url: Uri.parse('https://example.com/client.jar'), jar: _jar(stored: true))),
+diff --git a/app/test/object_build_test.dart b/app/test/object_build_test.dart
+--- a/app/test/object_build_test.dart
++++ b/app/test/object_build_test.dart
+@@ -129,6 +129,27 @@
+     expect(build.states['minecraft:cave_air'], 1);
+   });
+ 
++  test('schematic to IOB and back keeps native and aliased blocks in their cells', () {
++    const List<String> palette = <String>[
++      'minecraft:grass', 'short_grass', 'minecraft:chain[axis=z,waterlogged=true]',
++      'minecraft:iron_chain[axis=z,waterlogged=true]', 'test:iron_chain[axis=x,waterlogged=false]',
++    ];
++    final Uint8List bytes = _file('Schematic', <String, Nbt>{
++      'Version': const Nbt.int32(2), 'DataVersion': const Nbt.int32(3465),
++      'Width': Nbt.short(palette.length), 'Height': const Nbt.short(1), 'Length': const Nbt.short(1),
++      'PaletteMax': Nbt.int32(palette.length), 'Palette': _palette(palette), 'BlockData': Nbt.bytes(_varints([0, 1, 2, 3, 4])),
++    });
++    final ObjectBuild build = readBuild('native.schem', bytes, air: false);
++    expect(build.states, <String, int>{palette[0]: 2, palette[2]: 2, palette[4]: 1});
++    final ObjectBuild object = readBuild('native.iob', build.object, air: false);
++    expect(object.object, same(build.object));
++    final ObjectBuild roundTrip = readBuild('again.schem', _exported(object.object), air: false);
++    expect(roundTrip.states, build.states);
++    expect(_blocks(roundTrip.object), <(int, int, int), String>{
++      (0, 0, 0): palette[0], (1, 0, 0): palette[0], (2, 0, 0): palette[2], (3, 0, 0): palette[2], (4, 0, 0): palette[4],
++    });
++  });
++
+   test('a renamed block keeps its properties', () {
+     final ObjectBuild build = readBuild('house.schem', _file('Schematic', _sponge(2)), air: true,
+         renamed: const <String, String>{'minecraft:fern': 'minecraft:bracken', 'minecraft:chest': 'minecraft:trunk'});
+diff --git a/app/test/object_import_test.dart b/app/test/object_import_test.dart
+--- a/app/test/object_import_test.dart
++++ b/app/test/object_import_test.dart
+@@ -1,3 +1,4 @@
++import 'package:iris_studio/block_upgrade.dart';
+ import 'package:iris_studio/bundle_io.dart';
+ import 'package:iris_studio/iris_data.dart';
+ import 'package:iris_studio/object_import.dart';
+@@ -41,13 +42,38 @@
+       );
+     });
+ 
+-    test('leave out what Iris renames', () {
+-      expect(renamedIn(registries), containsPair('minecraft:grass', 'minecraft:short_grass'));
+-      expect(renamedIn(registries), containsPair('minecraft:chain', 'minecraft:iron_chain'));
+-      expect(renamedIn(registries), isNot(contains('minecraft:iron_chain')));
++    test('the exported registry is stable and validates aliases against the native properties', () {
++      expect(registries.states('grass'), isEmpty);
++      expect(registries.states('chain'), <String, List<String>>{
++        'axis': ['x', 'y', 'z'],
++        'waterlogged': ['true', 'false'],
++      });
++      final Map<String, String> aliases = renamedIn(registries);
++      expect(aliases, containsPair('minecraft:short_grass', 'minecraft:grass'));
++      expect(aliases, containsPair('minecraft:iron_chain', 'minecraft:chain'));
++      for (final String id in registries.ids('block')) {
++        expect(currentBlock(id, 3465), id);
++        expect(aliases, isNot(contains(id)));
++      }
+       expect(renamedIn(Registries.none), isEmpty);
+-      expect(unknownBlocks(registries, <String, int>{'minecraft:chain[axis=x]': 1, 'minecraft:grass': 2, 'minecraft:chain[axis=q]': 1}),
+-          <String, int>{'minecraft:iron_chain[axis=q]': 1});
++      expect(unknownBlocks(registries, <String, int>{
++        'minecraft:chain[axis=x]': 1, 'minecraft:grass': 2, 'short_grass': 3,
++        'minecraft:iron_chain[axis=y,waterlogged=true]': 4, 'iron_chain[axis=q]': 1, 'minecraft:chain[axis=q]': 2,
++      }), <String, int>{'minecraft:chain[axis=q]': 3});
++    });
++
++    test('live mod namespaces keep their own property domains', () {
++      final Registries live = Registries(<String, dynamic>{
++        'block': <String, dynamic>{
++          'minecraft:chain': registries.states('chain'),
++          'minecraft:grass': <String, dynamic>{},
++          'test:iron_chain': <String, dynamic>{'axis': ['diagonal']},
++          'test:short_grass': <String, dynamic>{'age': ['2']},
++        },
++      });
++      expect(unknownBlocks(live, <String, int>{
++        'test:iron_chain[axis=diagonal]': 1, 'test:short_grass[age=2]': 1, 'test:iron_chain[axis=x]': 3,
++      }), <String, int>{'test:iron_chain[axis=x]': 3});
+     });
+ 
+     test('need a list of blocks', () {
+diff --git a/app/test/object_sketch_test.dart b/app/test/object_sketch_test.dart
+--- a/app/test/object_sketch_test.dart
++++ b/app/test/object_sketch_test.dart
+@@ -120,7 +120,7 @@
+       for (int x = 0; x < 512; x++) {
+         for (int z = 0; z < 512; z++) {
+           if (area.block(x, z, 161).contains('oak_stairs')) objects++;
+-          if (area.block(x, z, 160).contains('short_grass')) plants++;
++          if (area.block(x, z, 160) == 'minecraft:grass') plants++;
+         }
+       }
+       return (objects, plants);
+diff --git a/app/test/portal_chain_test.dart b/app/test/portal_chain_test.dart
+--- a/app/test/portal_chain_test.dart
++++ b/app/test/portal_chain_test.dart
+@@ -12,18 +12,18 @@
+     final icons = <String>{};
+     for (final axis in ['x', 'y', 'z']) {
+       final state = {'axis': axis, 'waterlogged': 'true'};
+-      final shape = atlas.shape('iron_chain', state)!;
++      final shape = atlas.shape('chain', state)!;
+       expect(shape.hasPlanes, isTrue);
+       expect(shape.wet, isTrue);
+-      final icon = atlas.icon('iron_chain', state);
++      final icon = atlas.icon('chain', state);
+       icons.add('${icon.rgba}');
+     }
+     expect(icons, hasLength(3));
+   });
+   test('water tint follows depth without filling the chain cutouts', () {
+     final im.Image water = atlas.render('water').image;
+-    final im.Image dry = atlas.render('iron_chain').image;
+-    final im.Image wet = atlas.render('iron_chain', {'waterlogged': 'true'}).image;
++    final im.Image dry = atlas.render('chain').image;
++    final im.Image wet = atlas.render('chain', {'waterlogged': 'true'}).image;
+     int gaps = 0, shaded = 0;
+     double low = 1, high = 0;
+     for (final a in dry) {
+diff --git a/app/test/recipe_joins_test.dart b/app/test/recipe_joins_test.dart
+--- a/app/test/recipe_joins_test.dart
++++ b/app/test/recipe_joins_test.dart
+@@ -14,7 +14,7 @@
+   <String, dynamic>{'role': 'rock', 'block': 'minecraft:stone'},
+   <String, dynamic>{'role': 'cap', 'block': 'minecraft:glowstone'},
+   <String, dynamic>{'role': 'leaf', 'block': 'minecraft:oak_leaves'},
+-  <String, dynamic>{'role': 'chain', 'block': 'minecraft:iron_chain'},
++  <String, dynamic>{'role': 'chain', 'block': 'minecraft:chain'},
+   <String, dynamic>{'role': 'vine', 'block': 'minecraft:vine'},
+   <String, dynamic>{'role': 'drip', 'block': 'minecraft:pointed_dripstone'},
+ ];
+diff --git a/app/test/region_scenes_test.dart b/app/test/region_scenes_test.dart
+--- a/app/test/region_scenes_test.dart
++++ b/app/test/region_scenes_test.dart
+@@ -79,6 +79,7 @@
+         'pink_tulip', 'white_tulip', 'lily_of_the_valley', 'red_mushroom', 'brown_mushroom', 'hanging_roots',
+       ])
+         name: sheets(name),
++      'grass': sheets('short_grass'),
+       'pointed_dripstone': <Map<String, Object>>[sceneBox(<int>[-5, 2, 4, 20, 23, 12], 'pointed_dripstone')],
+       'cave_vines_plant': <Map<String, Object>>[
+         sceneBox(<int>[3, -6, -4, 13, 16, 9], 'cave_vines_plant'),
+diff --git a/app/test/setting_choices_test.dart b/app/test/setting_choices_test.dart
+--- a/app/test/setting_choices_test.dart
++++ b/app/test/setting_choices_test.dart
+@@ -531,6 +531,29 @@
+     expect(setting('biomes/b.json', pack.read('biomes/b.json'), ['color']).options!.picker, OptionPicker.color);
+   });
+ 
++  test('the 1.20.1 block picker retains shared values and the inspector still reports invalid ones', () {
++    final Pack pack = base
++        .write('blocks/plant.json', {'block': 'minecraft:short_grass'})
++        .write('blocks/link.json', {'block': 'minecraft:iron_chain[axis=x]', 'data': {'waterlogged': true}});
++    final ResourceIndex index = inspector.index(pack);
++    final Choices choices = schemas.values.palette(index);
++    expect(keys(choices), containsAll(['minecraft:grass', 'minecraft:chain']));
++    for (final String id in ['minecraft:short_grass', 'minecraft:iron_chain']) {
++      expect(choices.has(id), isTrue);
++      expect(keys(choices), isNot(contains(id)));
++    }
++    expect(index.warnings.where((text) => text.contains('blocks/link.json') || text.contains('blocks/plant.json')), isEmpty);
++    final Pack bad = pack.write('blocks/link.json', {'block': 'minecraft:iron_chain[axis=q]'});
++    expect(inspector.index(bad).warnings, contains(contains('has no listed state axis=q')));
++    final selected = <String, String>{'axis': 'z', 'waterlogged': 'true', 'facing': 'east'};
++    schemas.values.retainBlockStates('minecraft:iron_chain', selected);
++    expect(selected, {'axis': 'z', 'waterlogged': 'true'});
++    schemas.values.retainBlockStates('minecraft:oak_log', selected);
++    expect(selected, {'axis': 'z'});
++    schemas.values.retainBlockStates('minecraft:grass', selected);
++    expect(selected, isEmpty);
++  });
++
+   test('a block is known from the catalog or the pack', () {
+     final Pack pack = base.write('blocks/shaft.json', {
+       'block': 'minecraft:oak_log',
+@@ -644,6 +667,12 @@
+       expect(schemas.values.states('create:cogwheel'), <String, Set<String>>{
+         'axis': <String>{'x', 'y', 'z'},
+       });
++      final selected = <String, String>{'axis': 'x', 'waterlogged': 'true'};
++      schemas.values.retainBlockStates('create:cogwheel', selected);
++      expect(selected, {'axis': 'x'});
++      selected['axis'] = 'q';
++      schemas.values.retainBlockStates('create:cogwheel', selected);
++      expect(selected, isEmpty);
+       expect(keys(schemas.values.registry('item')), <String>['bread', 'create:wrench']);
+       schemas.values.server = null;
+       expect(keys(schemas.values.registry('entity_type')), keys(own));
+diff --git a/app/test/shaped_ground_test.dart b/app/test/shaped_ground_test.dart
+--- a/app/test/shaped_ground_test.dart
++++ b/app/test/shaped_ground_test.dart
+@@ -190,8 +190,8 @@
+       };
+     }
+ 
+-    expect(await grown('minecraft:obsidian'), <String>{'true minecraft:short_grass', 'true minecraft:oak_log', 'false $_air'});
+-    expect(await grown(_grass), <String>{'false minecraft:short_grass', 'false minecraft:oak_log', 'true $_air'});
++    expect(await grown('minecraft:obsidian'), <String>{'true minecraft:grass', 'true minecraft:oak_log', 'false $_air'});
++    expect(await grown(_grass), <String>{'false minecraft:grass', 'false minecraft:oak_log', 'true $_air'});
+     expect(await grown('minecraft:sand'), <String>{'false $_air', 'true $_air'});
+   });
+ 

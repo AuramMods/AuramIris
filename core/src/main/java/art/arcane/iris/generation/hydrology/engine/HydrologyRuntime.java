@@ -41,6 +41,7 @@ import art.arcane.iris.generation.runtime.Engine;
 import art.arcane.iris.generation.runtime.EnginePlatformHooks;
 import art.arcane.iris.generation.runtime.IrisComplex;
 import art.arcane.iris.generation.runtime.IrisEngine;
+import art.arcane.iris.generation.runtime.PreviewWork;
 import art.arcane.iris.generation.runtime.PreparedHydrologyCacheIdentity;
 import art.arcane.iris.generation.stream.ProvisionalSampling;
 import art.arcane.iris.generation.terrain.IrisDimension;
@@ -185,13 +186,15 @@ public final class HydrologyRuntime {
             return DISABLED;
         }
         HydrologyBinding binding = binding(engine, complex);
+        PreviewWork preview = engine instanceof IrisEngine iris ? iris.previewWork() : null;
         IrisHydrologyTerrainSource source = new IrisHydrologyTerrainSource(complex, dimension, settings, MultiBurst.hydrology,
-                MultiBurst.hydrology.parallelism(), binding, PackCavePassages.of(engine, settings.underground().passages()));
+                MultiBurst.hydrology.parallelism(), binding, PackCavePassages.of(engine, settings.underground().passages()), preview);
         LandRuntime land = complex.getLand();
         HydrologyPlanners planners = HydrologyPlanners.create(settings, land == null ? source : new LandTerrainSource(source, land.plan(), settings));
         EnginePlatformHooks hooks = engine.getPlatformHooks();
         BooleanSupplier mainThread = hooks::isMainThread;
-        HydrologyPlanCache cache = HydrologyPlanCache.create(settings, planners.regions(), planners.windows(), MultiBurst.hydrology, mainThread);
+        HydrologyPlanCache cache = new HydrologyPlanCache(settings, planners.regions()::plan, planners.windows()::plan,
+                MultiBurst.hydrology, mainThread, MemoryBudget.get(), preview);
         String dimensionKey = dimension.getLoadKey();
         IrisWorld world = engine.getWorld();
         return new HydrologyRuntime(settings, cache, planners.windows()::compute, source::naturalSurface, source, mainThread, System::nanoTime, binding,
@@ -296,6 +299,7 @@ public final class HydrologyRuntime {
         if (cache == null) {
             return ChunkWaterRaster.EMPTY;
         }
+        if (cache.previewWork() != null) cache.previewWork().check();
         ThreadRasters slot = last.get();
         if (slot.preview) {
             return rasterPreview(chunkX, chunkZ);
@@ -682,6 +686,7 @@ public final class HydrologyRuntime {
                 try {
                     build(besideX, besideZ, key, slot, claim);
                 } catch (RuntimeException ignored) {
+                    if (cache.previewWork() != null) cache.previewWork().check();
                     // It fails again where it is asked for.
                 }
             }
@@ -702,9 +707,13 @@ public final class HydrologyRuntime {
         }
     }
 
-    private static ChunkWaterRaster built(CompletableFuture<ChunkWaterRaster> running) {
+    private ChunkWaterRaster built(CompletableFuture<ChunkWaterRaster> running) {
         try {
-            GenerationWait.beforeJoin(running);
+            if (cache.previewWork() == null) {
+                GenerationWait.beforeJoin(running);
+            } else {
+                cache.previewWork().beforeJoin(running);
+            }
             return running.join();
         } catch (CompletionException failure) {
             if (failure.getCause() instanceof RuntimeException cause) {
@@ -730,6 +739,7 @@ public final class HydrologyRuntime {
             for (CompletableFuture<RegionPlan> lake : plans.lakeFutures()) {
                 lakes.add(cache.awaitPlan(lake));
             }
+            if (cache.previewWork() != null) cache.previewWork().check();
             ChunkWaterRaster raster;
             try (GenerationMeter.Section metered = GenerationMeter.stage(GenerationMeter.Stage.WATER_LEVELS, chunkX, chunkZ);
                  HydrologyBinding.Scope ignored = binding.open()) {

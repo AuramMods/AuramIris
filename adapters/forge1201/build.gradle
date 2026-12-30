@@ -8,7 +8,7 @@ def irisRoot = file(providers.gradleProperty('irisRoot').getOrElse('../..')).can
 apply from: new File(irisRoot, 'gradle/java21-runtime-exclusions.gradle')
 
 group = 'art.arcane.iris'
-version = '5.2.3'
+version = providers.gradleProperty('irisVersion').getOrElse('5.3.0')
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 minecraft {
@@ -72,14 +72,35 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 17
 }
 
+// Studio is an opt-in resource producer. With no property this block has no
+// source, no task dependency, and no effect on ordinary Forge developer builds.
+def studioWebBuild = providers.gradleProperty('studioWebBuild').map { file(it).canonicalFile }
+def stageStudioWeb = tasks.register('stageStudioWeb', Sync) {
+    onlyIf { studioWebBuild.isPresent() }
+    from { studioWebBuild.get() }
+    into layout.buildDirectory.dir('generated/studio-web')
+    include '**/*'
+    includeEmptyDirs = false
+    eachFile { details ->
+        if (details.path.startsWith('/') || details.path.split('/').any { it == '..' }) {
+            throw new GradleException("studioWebBuild contains an unsafe path: ${details.path}")
+        }
+    }
+}
+
 tasks.named('processResources') {
     inputs.property 'version', project.version
     filesMatching('META-INF/mods.toml') { expand version: project.version }
+    if (studioWebBuild.isPresent()) {
+        dependsOn stageStudioWeb
+        from(stageStudioWeb) { into 'META-INF/auramiris/studio' }
+    }
 }
 
 tasks.named('jar') { enabled = false }
 
 tasks.named('shadowJar') {
+    manifest.attributes('MixinConfigs': 'mixins.irisworldgen.creation.json,mixins.irisworldgen.marker.json')
     destinationDirectory = layout.buildDirectory.dir('intermediates/forge')
     archiveClassifier = 'java21'
     configurations = [project.configurations.bundle]
@@ -151,6 +172,121 @@ def smokeGenerator = tasks.register('stageSmokeGenerator', Sync) {
     from({ zipTree(gameLibraries.filter { it.name.startsWith('forge-') }.singleFile) })
     include 'net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.class'
     into layout.buildDirectory.dir('smoke/generator')
+}
+
+// Resolve the immutable release through Gradle's offline-aware artifact cache.
+// bundle.py verifies the same SHA-256 before extracting either source.
+def localOverworld = providers.gradleProperty('overworldZip')
+def overworldSource
+if (localOverworld.isPresent()) {
+    overworldSource = files(localOverworld)
+} else {
+    repositories.exclusiveContent {
+        forRepository {
+            repositories.ivy {
+                name = 'IrisDimensionsOverworld'
+                url = uri('https://github.com/IrisDimensions/overworld/releases/download')
+                patternLayout { artifact '[revision]/[artifact].[ext]' }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule 'com.github.IrisDimensions', 'overworld' }
+    }
+    overworldSource = configurations.detachedConfiguration(
+        dependencies.create('com.github.IrisDimensions:overworld:4024@zip'))
+}
+
+def overworldBuild = layout.buildDirectory.dir('generated/overworld4024')
+def packTree = overworldBuild.map { it.dir('pack/overworld') }
+def packResources = overworldBuild.map { it.dir('resources') }
+def bundleOverworld = tasks.register('bundleOverworld', Exec) {
+    group = 'build'
+    description = 'Verify and adapt Overworld 4024 for the mod and biome registry.'
+    inputs.files(overworldSource).withPathSensitivity(PathSensitivity.NONE)
+    inputs.files('tools/overworld/bundle.py', 'tools/overworld/vertical.py', 'tools/overworld/materials.py',
+        'tools/overworld/ecology.py', 'tools/overworld/halls.py')
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(packTree)
+    outputs.dir(packResources)
+    commandLine 'python3', '-B', 'tools/overworld/bundle.py'
+    doFirst {
+        args '--source', overworldSource.singleFile, '--output', overworldBuild.get().asFile
+    }
+}
+
+// Bootstrap needs vanilla code and its actual tags in the same jar. Reuse
+// ForgeGradle's official client and mappings unless a named jar was supplied.
+def localVanilla = providers.gradleProperty('vanillaJar')
+def exportVanilla
+if (localVanilla.isPresent()) {
+    exportVanilla = files(localVanilla)
+} else {
+    def clientArtifact = { String coordinate ->
+        layout.file(providers.provider {
+            net.minecraftforge.gradle.common.util.MavenArtifactDownloader.generate(project, coordinate, false)
+        })
+    }
+    def vanillaClient = clientArtifact('net.minecraft:client:1.20.1')
+    def vanillaMappings = clientArtifact('net.minecraft:client:1.20.1:mappings@txt')
+    def mapVanilla = tasks.register('mapVanillaForExport', net.minecraftforge.gradle.userdev.tasks.RenameJar) {
+        input.set(vanillaClient)
+        mappings.set(vanillaMappings)
+        libraries.from(gameLibraries.filter { !it.name.startsWith('forge-') && it.name != 'client-extra.jar' })
+        args.addAll(['--reverse', '--strip-sigs', '--ann-fix', '--record-fix'])
+        output.set(layout.buildDirectory.file('intermediates/vanilla/client-official.jar'))
+    }
+    exportVanilla = files(mapVanilla.flatMap { it.output })
+}
+
+// The regular test classpath includes main resources. Compile only the
+// exporter and its fixtures against mapped Forge and the staged, unshaded core.
+def mainBytecode = tasks.named('compileJava', JavaCompile).flatMap { it.destinationDirectory }
+def compileBiomeExporter = tasks.register('compileBiomeExporter', JavaCompile) {
+    source sourceSets.test.java.matching {
+        include 'art/arcane/iris/auram/engine/ForgeBiomeExport.java',
+            'art/arcane/iris/auram/engine/ForgeBiomeExportTest.java',
+            'art/arcane/iris/auram/engine/AuramEngineSmoke.java',
+            'art/arcane/iris/world/history/PackFlushSmoke.java'
+    }
+    classpath = files(mainBytecode, sourceSets.main.compileClasspath)
+    destinationDirectory = layout.buildDirectory.dir('classes/java/biomeExporter')
+}
+
+def biomeTagPattern = 'data/*/tags/worldgen/biome/**/*.json'
+def originalTags = fileTree('src/main/resources') { include biomeTagPattern }
+def biomeResources = overworldBuild.map { it.dir('biome-resources') }
+def exportOverworldBiomes = tasks.register('exportOverworldBiomes', JavaExec) {
+    group = 'build'
+    description = 'Emit and decode reachable 1.20.1 biomes, the roster and additive biome tags.'
+    dependsOn bundleOverworld
+    inputs.dir(packTree).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(originalTags).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(biomeResources)
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    mainClass = 'art.arcane.iris.auram.engine.ForgeBiomeExport'
+    classpath = files(compileBiomeExporter.flatMap { it.destinationDirectory }, mainBytecode,
+        configurations.bundle, smokeGenerator, exportVanilla, gameLibraries)
+    maxHeapSize = '2g'
+    jvmArgs '--add-modules', 'jdk.incubator.vector', '-Djava.awt.headless=true'
+    doFirst {
+        workingDir temporaryDir
+        systemProperty 'java.io.tmpdir', temporaryDir.absolutePath
+        systemProperty 'user.home', temporaryDir.absolutePath
+        // Sync first so deleted definitions and obsolete memberships cannot survive a rebuild.
+        project.sync {
+            from originalTags
+            into biomeResources
+        }
+        args packTree.get().asFile, biomeResources.get().asFile
+    }
+}
+
+// Each tag now has one owner, including tags left untouched by the exporter.
+sourceSets.main.resources.exclude biomeTagPattern
+tasks.named('processResources') {
+    dependsOn bundleOverworld, exportOverworldBiomes
+    from(packResources) { include 'META-INF/auramiris/overworld-4024.zip', 'META-INF/auramiris/overworld-4024.sha256' }
+    from(biomeResources)
 }
 
 // Run the mapped adapter against the *shipped* engine, without the original Java 21 libraries.

@@ -176,6 +176,7 @@ final class HydrologyFeatureSearch {
     }
 
     private long slice(Budget budget) throws HydrologySearchTimeoutException {
+        if (cache.previewWork() != null) cache.previewWork().check();
         if (!budget.running().getAsBoolean()) {
             throw new CancellationException("The hydrology feature search was cancelled.");
         }

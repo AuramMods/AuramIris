@@ -1,0 +1,33 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "name": "gear",
+      "rolls": 1,
+      "entries": [
+        {"type": "minecraft:item", "name": "minecraft:crossbow", "weight": 2},
+        {"type": "minecraft:item", "name": "minecraft:shield", "weight": 2},
+        {"type": "minecraft:item", "name": "minecraft:iron_axe", "weight": 2},
+        {"type": "minecraft:item", "name": "minecraft:golden_apple", "weight": 1}
+      ]
+    },
+    {
+      "name": "ammunition",
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:arrow",
+          "weight": 3,
+          "functions": [{"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 6, "max": 12}}]
+        },
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:spectral_arrow",
+          "weight": 1,
+          "functions": [{"function": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 3, "max": 6}}]
+        }
+      ]
+    }
+  ]
+}

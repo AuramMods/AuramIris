@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:entity",
+  "pools": [
+    {
+      "name": "irisworldgen:authored_marker",
+      "rolls": 1,
+      "entries": [
+        { "type": "irisworldgen:authored_marker" }
+      ]
+    }
+  ]
+}

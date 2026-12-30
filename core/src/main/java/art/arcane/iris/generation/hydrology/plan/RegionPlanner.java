@@ -64,9 +64,12 @@ public final class RegionPlanner {
         closed.wallUp(raw);
         BitSet seeds = seeds(samples.ocean());
         seeds.or(closed.cells());
+        lattice.checkStopped();
         Drainage drainage = drain(raw, seeds, closed);
         List<LakeCandidate> candidates = ponds.lakeCandidates(raw, drainage.basins());
+        lattice.checkStopped();
         List<Pond> lakes = ownedLakes(key, ponds.lakes(measuredCandidates(key, candidates), fine));
+        lattice.checkStopped();
         List<Reach> reaches = majorReaches(raw, drainage.filled(), samples, closed);
         return new RegionComputation(new RegionPlan(key, ownedReaches(key, reaches), lakes), reaches, candidates);
     }
@@ -91,6 +94,7 @@ public final class RegionPlanner {
         float[] filled = PriorityFlood.fill(raw, seeds, settings.drainage().fillEpsilon());
         List<Basin> basins = BasinExtractor.basins(raw, filled, BASIN_DEPTH, settings.seaLevel());
         for (int pass = 0; pass < BREACH_PASSES && oversized(basins); pass++) {
+            lattice.checkStopped();
             breach(raw, filled, basins, closed);
             filled = PriorityFlood.fill(raw, seeds, settings.drainage().fillEpsilon());
             basins = BasinExtractor.basins(raw, filled, BASIN_DEPTH, settings.seaLevel());

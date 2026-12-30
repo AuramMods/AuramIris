@@ -6,6 +6,7 @@ import art.arcane.iris.generation.hydrology.grid.HydrologySampleBuffer;
 import art.arcane.iris.generation.hydrology.grid.HydrologyTerrainSource;
 import art.arcane.iris.generation.hydrology.plan.HydrologySettings;
 import art.arcane.iris.generation.land.LandPlan;
+import art.arcane.iris.generation.runtime.PreviewWork;
 
 import java.util.Arrays;
 
@@ -21,6 +22,11 @@ public final class LandTerrainSource implements HydrologyTerrainSource {
         this.plan = plan;
         this.closed = LandWall.of(plan, iris, settings);
         this.seaLevel = settings.seaLevel();
+    }
+
+    @Override
+    public PreviewWork previewWork() {
+        return iris.previewWork();
     }
 
     @Override

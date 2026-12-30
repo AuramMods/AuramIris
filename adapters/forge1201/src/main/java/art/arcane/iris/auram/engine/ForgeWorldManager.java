@@ -5,8 +5,12 @@ import art.arcane.iris.generation.runtime.EngineLifecycleTasks;
 import art.arcane.iris.generation.runtime.EngineMaintenance;
 import art.arcane.iris.generation.runtime.EngineWorldManager;
 import art.arcane.iris.spi.IrisLogging;
+import art.arcane.volmlib.util.mantle.ForgePlateWarmup;
+import art.arcane.volmlib.util.mantle.runtime.Mantle;
+import art.arcane.volmlib.util.matter.Matter;
 
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -19,6 +23,7 @@ final class ForgeWorldManager implements EngineWorldManager {
         thread.setDaemon(true);
         return thread;
     });
+    private volatile boolean warming;
     private volatile int entities;
     private volatile int chunks;
     private volatile double saturation;
@@ -32,6 +37,32 @@ final class ForgeWorldManager implements EngineWorldManager {
     @Override
     public void start() {
         maintenance.scheduleWithFixedDelay(this::maintain, 2, 2, TimeUnit.SECONDS);
+    }
+
+    // One queued or running disk read per runtime, shared with its existing maintenance worker.
+    // The owner supplies only coordinates that were already FULL. Never touch the level here.
+    void warm(Mantle<Matter> expected, int x, int z) {
+        if (warming || maintenance.isShutdown()) return;
+        warming = true;
+        try {
+            maintenance.execute(() -> {
+                try {
+                    EngineLifecycleTasks.run(engine, "auram_deferred_warm", () -> {
+                        if (engine.getWorldManager() == this && EngineMaintenance.isAvailable(engine)
+                                && engine.getMantle().getMantle() == expected && !expected.isChunkLoaded(x, z)) {
+                            ForgePlateWarmup.existing(expected, x, z);
+                        }
+                    });
+                } catch (RuntimeException failure) {
+                    IrisLogging.reportError("Iris mantle warm-up failed at " + x + "," + z, failure);
+                } finally {
+                    warming = false;
+                }
+            });
+        } catch (RejectedExecutionException stopped) {
+            warming = false;
+            if (!maintenance.isShutdown()) throw stopped;
+        }
     }
 
     private void maintain() {

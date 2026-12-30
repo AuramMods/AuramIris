@@ -5,7 +5,7 @@
       "generator": {
         "type": "irisworldgen:iris",
         "dimension": "auram",
-        "habitat_version": 2
+        "auram_pack": "overworld"
       }
     },
     "minecraft:the_nether": {

@@ -43,6 +43,7 @@ final class EditorChanges {
         private final EditorTokens.Token<IrisEditorScope> token;
         private final EditorApply.Change change;
         private State state = State.WAITING;
+        private StudioReload pending;
         private EditorApply.Applied applied;
         private JsonElement error;
         private Instant finished;
@@ -59,7 +60,7 @@ final class EditorChanges {
     private final OpenStudios studios;
     private final Consumer<PackManifest> written;
     private final Map<String, Job> jobs = new LinkedHashMap<>();
-    /** The jobs of each pack whose thread runs, the running one first. */
+    /** A pending reload keeps its place at the head without keeping a worker thread. */
     private final Map<String, Deque<Job>> packs = new HashMap<>();
     private boolean closed;
 
@@ -90,7 +91,7 @@ final class EditorChanges {
         Deque<Job> queue = packs.get(pack.key());
         if (queue == null) {
             packs.put(pack.key(), new ArrayDeque<>(List.of(job)));
-            Thread.ofVirtual().name("Iris-editor-apply").start(() -> run(pack.key()));
+            start(job);
         } else {
             queue.addLast(job);
         }
@@ -116,7 +117,7 @@ final class EditorChanges {
     }
 
     private static Map<String, Optional<String>> files(EditorSnapshot pack, JsonElement asked) throws EditorError, IOException {
-        if (!(asked instanceof JsonObject object) || object.isEmpty()) {
+        if (!(asked instanceof JsonObject object) || object.size() == 0) {
             throw invalid("files names no file.");
         }
         Map<String, Optional<String>> files = new TreeMap<>();
@@ -151,43 +152,49 @@ final class EditorChanges {
         return false;
     }
 
-    private void run(String pack) {
-        while (true) {
-            Job job;
-            synchronized (this) {
-                job = packs.get(pack).peekFirst();
-            }
-            if (job != null) {
-                apply(job);
-            }
-            synchronized (this) {
-                Deque<Job> queue = packs.get(pack);
-                queue.pollFirst();
-                notifyAll();
-                if (queue.isEmpty()) {
-                    packs.remove(pack);
-                    return;
-                }
-            }
-        }
+    private void start(Job job) {
+        Thread.ofVirtual().name("Iris-editor-apply").start(() -> apply(job));
     }
 
     private void apply(Job job) {
+        String tokenId = job.token.id();
+        EditorApply.Applied applied;
         try {
             running();
-            String tokenId = job.token.id();
-            EditorApply.Applied applied = EditorApply.apply(job.change, hash -> uploads.find(tokenId, hash), studios, authority(job), state -> state(job, state));
-            finish(job, State.DONE, applied, null);
+            applied = EditorApply.apply(job.change, hash -> uploads.find(tokenId, hash), studios, authority(job), state -> state(job, state));
+        } catch (EditorError refused) {
+            finish(job, State.REFUSED, null, EditorReplies.detail(refused));
+            return;
+        } catch (LinkArchive.TooLarge tooLarge) {
+            finish(job, State.REFUSED, null, EditorReplies.detail(new EditorError(EditorError.Code.TOO_LARGE, tooLarge.getMessage())));
+            return;
+        } catch (IOException | RuntimeException | Error failure) {
+            finish(job, State.REFUSED, null, context.internal(failure).body().orElseThrow().getAsJsonObject().get("error"));
+            return;
+        }
+
+        // The files are committed, even if the pairing ends or the engine cannot reload them.
+        try {
             tell(job, applied);
             written.accept(applied.pack());
             uploads.applied(tokenId, job.change.files().values().stream().flatMap(Optional::stream).toList());
-        } catch (EditorError refused) {
-            finish(job, State.REFUSED, null, EditorReplies.detail(refused));
-        } catch (LinkArchive.TooLarge tooLarge) {
-            finish(job, State.REFUSED, null, EditorReplies.detail(new EditorError(EditorError.Code.TOO_LARGE, tooLarge.getMessage())));
         } catch (IOException | RuntimeException | Error failure) {
-            finish(job, State.REFUSED, null, context.internal(failure).body().orElseThrow().getAsJsonObject().get("error"));
+            context.internal(failure);
+        } finally {
+            observe(job, applied);
         }
+    }
+
+    private synchronized void observe(Job job, EditorApply.Applied applied) {
+        StudioReload reload = applied.reload();
+        if (reload == null) {
+            finish(job, State.DONE, applied, null);
+            return;
+        }
+        job.pending = reload;
+        reload.result().thenRun(() -> finish(job, State.DONE, applied, null));
+        // Close may have raced with submission, before we could register this observation.
+        if (closed) reload.close();
     }
 
     private synchronized void running() throws EditorError {
@@ -239,10 +246,21 @@ final class EditorChanges {
         if (job.finished != null) {
             return;
         }
+        job.pending = null;
         job.state = state;
         job.applied = applied;
         job.error = error;
         job.finished = context.clock().instant();
+
+        String pack = job.change.pack().key();
+        Deque<Job> queue = packs.get(pack);
+        queue.removeFirst();
+        if (queue.isEmpty()) {
+            packs.remove(pack);
+        } else {
+            start(queue.getFirst());
+        }
+        notifyAll();
     }
 
     synchronized void sweep() {
@@ -253,6 +271,17 @@ final class EditorChanges {
     /** Refuses what waits, and gives a change that is written the time to end or to be put back. */
     synchronized void close() {
         closed = true;
+        // Completing an observation may synchronously remove its pack from the map.
+        for (Deque<Job> queue : List.copyOf(packs.values())) {
+            while (queue.size() > 1) {
+                Job waiting = queue.removeLast();
+                waiting.state = State.REFUSED;
+                waiting.error = EditorReplies.detail(new EditorError(EditorError.Code.BUSY, "The editor is closing."));
+                waiting.finished = context.clock().instant();
+            }
+            StudioReload reload = queue.getFirst().pending;
+            if (reload != null) reload.close();
+        }
         long end = System.nanoTime() + CLOSING.toNanos();
         try {
             for (long left = CLOSING.toMillis(); left > 0 && writing(); left = TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())) {

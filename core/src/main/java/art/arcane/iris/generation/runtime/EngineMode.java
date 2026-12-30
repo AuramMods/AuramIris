@@ -185,7 +185,10 @@ public interface EngineMode extends Staged {
     @BlockCoordinates
     default ChunkContext generateLand(int x, int z, Hunk<NativeBlockState> blocks, Hunk<NativeBiome> biomes, boolean multicore, long generationSessionId,
                                       @Nullable BooleanSupplier stopped) {
+        PreviewWork preview = getEngine() instanceof IrisEngine iris ? iris.previewWork() : null;
+        if (preview != null) preview.check();
         getComplex().prepareGenerationWater(x >> 4, z >> 4);
+        if (preview != null) preview.check();
         boolean cacheContext = !getEngine().getPlatformHooks().shouldDisableChunkContextCache(getEngine());
         ChunkContext.PrefillPlan prefillPlan = cacheContext ? ChunkContext.PrefillPlan.NO_CAVE : ChunkContext.PrefillPlan.NONE;
         ChunkContext ctx = new ChunkContext(
@@ -198,7 +201,7 @@ public interface EngineMode extends Staged {
                 getEngine().getMetrics(),
                 getEngine().getDimensionStackContext()
         );
-        ctx.stopWhen(stopped);
+        ctx.stopWhen(preview == null ? stopped : () -> preview.stopped() || stopped != null && stopped.getAsBoolean());
 
         try (IrisContext.Scope chunkScope = IrisContext.open(getEngine(), generationSessionId, ctx)) {
             if (getComplex().getTerrainTransform() == null) {
@@ -214,6 +217,8 @@ public interface EngineMode extends Staged {
 
     @BlockCoordinates
     default void generateContent(int x, int z, Hunk<NativeBlockState> blocks, Hunk<NativeBiome> biomes, boolean multicore, ChunkContext ctx) {
+        PreviewWork preview = getEngine() instanceof IrisEngine iris ? iris.previewWork() : null;
+        if (preview != null) preview.check();
         EngineStage[] stages = getStages().toArray(new EngineStage[0]);
         try (IrisContext.Scope chunkScope = IrisContext.open(getEngine(), ctx.getGenerationSessionId(), ctx)) {
             ctx.beginContent();
@@ -222,6 +227,7 @@ public interface EngineMode extends Staged {
                 ctx.setCaveTerrain(null);
             }
             for (EngineStage i : stages) {
+                if (preview != null) preview.check();
                 i.generate(x, z, blocks, biomes, multicore, ctx);
             }
             for (Matter continuation : continuations) {

@@ -2,15 +2,23 @@ package art.arcane.iris.pack.datapack;
 
 import art.arcane.iris.pack.datapack.v263.DataFixerV263;
 import art.arcane.iris.pack.datapack.v264.DataFixerV264;
+import art.arcane.iris.spi.IrisPlatform;
+import art.arcane.iris.spi.IrisPlatforms;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class DataVersionTest {
     @Test
     public void runtimeSelectionPreservesEverySupportedVersion() {
+        assertSame(DataVersion.V1_20_1, DataVersion.forMinecraftVersion("1.20.1"));
+        assertSame(DataVersion.UNSUPPORTED, DataVersion.forMinecraftVersion("1.20.2"));
+        assertSame(DataVersion.UNSUPPORTED, DataVersion.forMinecraftVersion(null));
         assertSame(DataVersion.V1_21_1, DataVersion.forMinecraftVersion("1.21.1"));
         assertSame(DataVersion.V26_1_2, DataVersion.forMinecraftVersion("26.1.2"));
         assertSame(DataVersion.V26_2, DataVersion.forMinecraftVersion("26.2"));
@@ -22,6 +30,29 @@ public class DataVersionTest {
         assertSame(DataVersion.V26_4, DataVersion.forMinecraftVersion("26.4.1"));
         assertSame(DataVersion.UNSUPPORTED, DataVersion.forMinecraftVersion("26.4.2"));
         assertSame(DataVersion.UNSUPPORTED, DataVersion.forMinecraftVersion("26.5"));
+    }
+
+    @Test
+    public void forgeRuntimeAndOfflineExportAgreeOn1201() {
+        IrisPlatform previous = IrisPlatforms.getOrNull();
+        IrisPlatform forge = mock(IrisPlatform.class);
+        when(forge.minecraftVersion()).thenReturn("1.20.1");
+        IrisPlatforms.unbind();
+        try {
+            DataVersion target = DataVersion.forMinecraftVersion("1.20.1");
+            assertEquals(3465, target.getWorldDataVersion());
+            assertEquals(15, target.getPackFormat());
+            IrisPlatforms.bind(forge);
+            assertSame(target, DataVersion.getRuntime());
+            assertSame(target.get(), DataVersion.getDefault());
+            when(forge.minecraftVersion()).thenReturn("1.20.2");
+            assertThrows(IllegalStateException.class, DataVersion::getRuntime);
+        } finally {
+            IrisPlatforms.unbind();
+            if (previous != null) {
+                IrisPlatforms.bind(previous);
+            }
+        }
     }
 
     @Test
@@ -49,7 +80,7 @@ public class DataVersionTest {
 
     @Test
     public void minSupportedPackFormatIsTheOldestSupportedRuntime() {
-        assertEquals(48, DataVersion.minSupportedPackFormat());
+        assertEquals(15, DataVersion.minSupportedPackFormat());
     }
 
     @Test

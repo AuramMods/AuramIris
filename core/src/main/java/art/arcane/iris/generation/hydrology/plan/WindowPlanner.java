@@ -102,6 +102,7 @@ public final class WindowPlanner {
         ClosedCells closed = new ClosedCells(fine.source().closed(), raw);
         closed.wallUp(raw);
         List<Pond> lakes = regionLakes(plans.values());
+        fine.checkStopped();
         InlandHollows.Hollows hollows = InlandHollows.classify(fine, raw, samples.ocean(), settings.seaLevel(), BASIN_DEPTH,
                 settings.drainage().fillEpsilon(), lakes);
         BitSet inland = hollows.inland();
@@ -130,6 +131,7 @@ public final class WindowPlanner {
         }
         List<Basin> basins = new ArrayList<>(drainage.basins());
         basins.addAll(BasinExtractor.hollows(natural, inland, drainage.filled(), settings.seaLevel(), basins.size()));
+        fine.checkStopped();
         List<Pond> water = new ArrayList<>(ponds.ponds(raw, drainage.filled(), basins, lakes, fine, cups));
         water.addAll(lakes);
         PondChannelSettlement settlement = new PondChannelSettlement(key, settings, fine);
@@ -137,6 +139,7 @@ public final class WindowPlanner {
         ShapedNetwork ended;
         long passes = settlementPasses(water);
         for (long pass = 1; ; pass++) {
+            fine.checkStopped();
             network = guarded(shaper.shape(key, drainage.surface(), drainage.receivers(), drainage.accumulation(), drainage.channels(),
                     samples.ocean(), water, fine, settings.seed()));
             List<Pond> shaped = settlement.settle(approached(network)).ponds();
@@ -154,9 +157,11 @@ public final class WindowPlanner {
         }
         List<Reach> reaches = ended.reaches();
         List<Pond> windowPonds = windowPonds(ended.ponds());
+        fine.checkStopped();
         List<Reach> arms = tidal.plan(key, natural, samples, new ShapedNetwork(network.reaches(), ended.ponds()));
         List<Reach> planned = new ArrayList<>(ownedReaches(key, reaches));
         planned.addAll(arms);
+        fine.checkStopped();
         WindowPlan owned = new WindowPlan(key, planned, ownedPonds(key, windowPonds),
                 caves.plan(key, natural, samples, new ShapedNetwork(reaches, ended.ponds()), arms),
                 OnwardCourses.of(key, reaches, windowPonds));
@@ -247,6 +252,7 @@ public final class WindowPlanner {
     }
 
     private Drainage drain(DemGrid raw, BitSet seeds, DrainContext context, List<Pond> lakes) {
+        fine.checkStopped();
         HydrologySampleBuffer samples = context.samples();
         BurnedTrunks trunks = context.trunks();
         float epsilon = settings.drainage().fillEpsilon();
@@ -254,6 +260,7 @@ public final class WindowPlanner {
         float[] filled = PriorityFlood.fill(raw, sinks, epsilon);
         List<Basin> basins = BasinExtractor.basins(raw, filled, BASIN_DEPTH, settings.seaLevel());
         for (int pass = 0; pass < BREACH_PASSES && breach(raw, filled, basins, lakes, context, sinks); pass++) {
+            fine.checkStopped();
             trunks.descend(raw.values());
             filled = PriorityFlood.fill(raw, sinks, epsilon);
             basins = BasinExtractor.basins(raw, filled, BASIN_DEPTH, settings.seaLevel());

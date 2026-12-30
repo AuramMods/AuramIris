@@ -1,0 +1,36 @@
+{
+  "variants": {
+    "facing=north,ominous=false": {
+      "model": "irisworldgen:block/vault",
+      "y": 0
+    },
+    "facing=east,ominous=false": {
+      "model": "irisworldgen:block/vault",
+      "y": 90
+    },
+    "facing=south,ominous=false": {
+      "model": "irisworldgen:block/vault",
+      "y": 180
+    },
+    "facing=west,ominous=false": {
+      "model": "irisworldgen:block/vault",
+      "y": 270
+    },
+    "facing=north,ominous=true": {
+      "model": "irisworldgen:block/ominous_vault",
+      "y": 0
+    },
+    "facing=east,ominous=true": {
+      "model": "irisworldgen:block/ominous_vault",
+      "y": 90
+    },
+    "facing=south,ominous=true": {
+      "model": "irisworldgen:block/ominous_vault",
+      "y": 180
+    },
+    "facing=west,ominous=true": {
+      "model": "irisworldgen:block/ominous_vault",
+      "y": 270
+    }
+  }
+}

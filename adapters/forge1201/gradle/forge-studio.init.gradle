@@ -1,0 +1,76 @@
+// Run with the Iris root wrapper and JDK 25. The Forge build supplies -PirisVersion,
+// -Pforge1201RegistryDir and -Pforge1201StudioArchive. This script does not stage the mod.
+import org.gradle.api.artifacts.ProjectDependency
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.jvm.toolchain.JavaLanguageVersion
+import org.gradle.process.CommandLineArgumentProvider
+
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    if (root.name != 'Iris') return
+
+    def core = root.project(':core')
+    def probe = root.project(':probe')
+    def authoring = root.project(':authoring')
+    def minecraft = '1.20.1'
+    def irisVersion = root.version.toString()
+
+    // Match stage-iris.init.gradle without changing the root loader matrix or invoking staging.
+    core.tasks.named('generateTemplates', Copy) {
+        inputs.property('forge1201MinecraftVersion', minecraft)
+        filesMatching('**/BuildConstants.java') {
+            filter { String line ->
+                line.replaceFirst(/(String MINECRAFT_VERSION\s*=\s*)"[^"]*"/, '$1"' + minecraft + '"')
+            }
+        }
+    }
+
+    def registries = root.layout.dir(root.providers.gradleProperty('forge1201RegistryDir').map { root.file(it) })
+    def archive = root.layout.file(root.providers.gradleProperty('forge1201StudioArchive').map { root.file(it) })
+    def sources = core.file('src/main/java')
+    def browser = probe.configurations.browserModule
+
+    // The Java 25 tools can otherwise select core's shadow variant on the Java 21 lane.
+    // TeaVM and its platform sources both use the original Gson and Paralithic names.
+    def compiler = root.project(':probe:browser')
+    compiler.configurations.translated.dependencies.removeAll { dep ->
+        dep instanceof ProjectDependency && dep.path == ':core'
+    }
+    compiler.dependencies.add('translated', core.sourceSets.main.output.classesDirs)
+
+    // StudioOptions scans a JAR, so use the matching unrelocated core JAR and libraries.
+    def plainCore = core.tasks.named('jar', Jar).flatMap { it.archiveFile }
+    // Only take authoring's classes. Its processResources would fetch unrelated export packs.
+    def authoringClasses = authoring.tasks.named('compileJava', JavaCompile).flatMap { it.destinationDirectory }
+    def libraries = probe.configurations.runtimeClasspath.incoming.artifactView {
+        componentFilter { id ->
+            !(id instanceof ProjectComponentIdentifier && id.projectPath in [':authoring', ':core'])
+        }
+    }.files
+
+    probe.tasks.register('forge1201StudioData', JavaExec) {
+        group = 'build'
+        description = 'Write iris.zip for Forge 1.20.1 from mapped registries and the Iris browser module.'
+        javaLauncher = probe.javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+        mainClass = 'art.arcane.iris.probe.studio.StudioDataExport'
+        classpath = probe.files(probe.sourceSets.main.output, authoringClasses, plainCore,
+                libraries, core.configurations.runtimeClasspath, probe.configurations.studioProbeApi)
+        jvmArgs('--add-modules', 'jdk.incubator.vector', '--enable-native-access=ALL-UNNAMED', '-Djava.awt.headless=true')
+        workingDir = temporaryDir
+        systemProperty('java.io.tmpdir', temporaryDir.absolutePath)
+
+        ['registries.json', 'placed-blocks.json', 'block-joins.json'].each { String filename ->
+            inputs.file(registries.map { it.file(filename) }).withPropertyName(filename)
+        }
+        // browserFiles is builtBy :probe:browser:browserModule. Let Gradle track the producer.
+        inputs.files(browser).withPropertyName('browserModule')
+        inputs.dir(sources).withPropertyName('coreSources')
+        inputs.property('irisVersion', irisVersion)
+        inputs.property('minecraftVersion', minecraft)
+        outputs.file(archive).withPropertyName('studioArchive')
+        argumentProviders.add({
+            [archive.get().asFile.absolutePath, registries.get().asFile.absolutePath, sources.absolutePath,
+             browser.singleFile.absolutePath, irisVersion]
+        } as CommandLineArgumentProvider)
+    }
+}

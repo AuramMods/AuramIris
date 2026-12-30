@@ -1,0 +1,94 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "ominous": "false",
+        "trial_spawner_state": "!active|cooldown|waiting_for_reward_ejection|ejecting_reward"
+      },
+      "apply": {
+        "model": "irisworldgen:block/trial_spawner"
+      }
+    },
+    {
+      "when": {
+        "ominous": "false",
+        "trial_spawner_state": "active"
+      },
+      "apply": {
+        "model": "irisworldgen:block/trial_spawner_active"
+      }
+    },
+    {
+      "when": {
+        "ominous": "false",
+        "trial_spawner_state": "cooldown"
+      },
+      "apply": {
+        "model": "irisworldgen:block/trial_spawner_cooldown"
+      }
+    },
+    {
+      "when": {
+        "ominous": "false",
+        "trial_spawner_state": "waiting_for_reward_ejection"
+      },
+      "apply": {
+        "model": "irisworldgen:block/trial_spawner_reward"
+      }
+    },
+    {
+      "when": {
+        "ominous": "false",
+        "trial_spawner_state": "ejecting_reward"
+      },
+      "apply": {
+        "model": "irisworldgen:block/trial_spawner_ejecting"
+      }
+    },
+    {
+      "when": {
+        "ominous": "true",
+        "trial_spawner_state": "!active|cooldown|waiting_for_reward_ejection|ejecting_reward"
+      },
+      "apply": {
+        "model": "irisworldgen:block/ominous_trial_spawner"
+      }
+    },
+    {
+      "when": {
+        "ominous": "true",
+        "trial_spawner_state": "active"
+      },
+      "apply": {
+        "model": "irisworldgen:block/ominous_trial_spawner_active"
+      }
+    },
+    {
+      "when": {
+        "ominous": "true",
+        "trial_spawner_state": "cooldown"
+      },
+      "apply": {
+        "model": "irisworldgen:block/ominous_trial_spawner_cooldown"
+      }
+    },
+    {
+      "when": {
+        "ominous": "true",
+        "trial_spawner_state": "waiting_for_reward_ejection"
+      },
+      "apply": {
+        "model": "irisworldgen:block/ominous_trial_spawner_reward"
+      }
+    },
+    {
+      "when": {
+        "ominous": "true",
+        "trial_spawner_state": "ejecting_reward"
+      },
+      "apply": {
+        "model": "irisworldgen:block/ominous_trial_spawner_ejecting"
+      }
+    }
+  ]
+}

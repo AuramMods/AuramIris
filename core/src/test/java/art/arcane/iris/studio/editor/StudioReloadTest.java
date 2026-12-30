@@ -6,18 +6,19 @@ import org.junit.Test;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class StudioReloadTest {
-    private static final Duration SHORT = Duration.ofMillis(20);
+    private static final String REVISION = "a".repeat(64);
 
     private static OpenStudios.Studio studio(CompletableFuture<Void> result) {
         return new OpenStudios.Studio(Path.of("demo"), () -> result);
@@ -29,7 +30,7 @@ public class StudioReloadTest {
 
     @Test public void reloadedWorldsReportNothing() {
         assertEquals(new JsonArray(), StudioReload.run(List.of(studio(CompletableFuture.completedFuture(null)),
-                studio(CompletableFuture.completedFuture(null))), SHORT));
+                studio(CompletableFuture.completedFuture(null))), REVISION).result().getNow(null));
     }
 
     @Test public void theReasonIsReadableAndNamedOnce() {
@@ -38,7 +39,7 @@ public class StudioReloadTest {
         IllegalStateException outer = new IllegalStateException("Iris studio hotload failed for demo", repeated);
 
         JsonArray errors = StudioReload.run(List.of(
-                studio(CompletableFuture.failedFuture(new CompletionException(outer)))), SHORT);
+                studio(CompletableFuture.failedFuture(new CompletionException(outer)))), REVISION).result().getNow(null);
 
         assertEquals("[\"Iris studio hotload failed for demo: Studio pack update is invalid: biomes/cold.json\"]", errors.toString());
     }
@@ -48,16 +49,46 @@ public class StudioReloadTest {
             throw new IllegalStateException("Studio is not ready for hotload.");
         });
 
-        assertEquals("[\"Studio is not ready for hotload.\"]", StudioReload.run(List.of(refused), SHORT).toString());
+        assertEquals("[\"Studio is not ready for hotload.\"]", StudioReload.run(List.of(refused), REVISION).result().getNow(null).toString());
     }
 
-    @Test public void aSlowReloadKeepsRunning() {
+    @Test public void elapsedWaitBudgetDoesNotSettleTheBackendFuture() {
+        // Model the old timed get reaching its deadline immediately, without sleeping for 60 s.
+        CompletableFuture<Void> late = new CompletableFuture<>() {
+            @Override public Void get(long timeout, TimeUnit unit) throws TimeoutException {
+                throw new TimeoutException("still running");
+            }
+        };
+        StudioReload reload = StudioReload.run(List.of(studio(late)), REVISION);
+        assertFalse(reload.result().isDone());
+        late.complete(null);
+        assertEquals(new JsonArray(), reload.result().getNow(null));
+    }
+
+    @Test public void waitsForEveryReaderAndKeepsFailureOrder() {
         CompletableFuture<Void> slow = new CompletableFuture<>();
+        CompletableFuture<Void> other = new CompletableFuture<>();
+        StudioReload reload = StudioReload.run(List.of(studio(slow), failing("No biome."), studio(other)), REVISION);
+        assertFalse(reload.result().isDone());
+        other.complete(null);
+        assertFalse(reload.result().isDone());
+        slow.completeExceptionally(new IOException("No generator."));
+        assertEquals("[\"No generator.\",\"No biome.\"]", reload.result().getNow(null).toString());
+    }
 
-        JsonArray errors = StudioReload.run(List.of(studio(slow), failing("No biome.")), SHORT);
-
-        assertEquals("[\"The studio world is still reloading.\",\"No biome.\"]", errors.toString());
+    @Test public void closingOnlySettlesPendingObservations() {
+        CompletableFuture<Void> slow = new CompletableFuture<>();
+        CompletableFuture<Void> cancelled = new CompletableFuture<>();
+        StudioReload reload = StudioReload.run(List.of(failing("No biome."), studio(cancelled.thenRun(() -> {})), studio(slow)), REVISION);
+        cancelled.cancel(false);
+        assertFalse(reload.result().isDone());
+        reload.close();
+        String expected = "[\"No biome.\",\"The studio world was closed before it reloaded.\","
+                + "\"The editor closed before the studio world reloaded.\"]";
+        assertEquals(expected, reload.result().getNow(null).toString());
         assertFalse(slow.isDone());
+        slow.complete(null);
+        assertEquals(expected, reload.result().getNow(null).toString());
     }
 
     @Test public void theAnswerFitsTheLimitOfStudio() {
@@ -66,7 +97,7 @@ public class StudioReloadTest {
             many.add(failing(index + "<".repeat(5_000)));
         }
 
-        String answer = StudioReload.run(many, SHORT).toString();
+        String answer = StudioReload.run(many, REVISION).result().getNow(null).toString();
 
         assertTrue(answer.getBytes(StandardCharsets.UTF_8).length < 15_000);
         assertTrue(answer.contains("..."));

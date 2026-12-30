@@ -1,6 +1,7 @@
 package art.arcane.iris.generation.mantle;
 
 import art.arcane.iris.generation.runtime.Engine;
+import art.arcane.iris.generation.runtime.GenerationFailures;
 import art.arcane.iris.generation.runtime.GenerationMeter;
 import art.arcane.iris.generation.runtime.WorkAhead;
 import art.arcane.iris.generation.stream.ProvisionalAnswerException;
@@ -20,7 +21,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
 /**
@@ -40,21 +40,29 @@ final class StructureStartReach {
     private final int revision;
     private final long seed;
     private final ToIntFunction<IrisStructurePlacement> blocks;
+    private final FallbackReach fallback;
     private final Footprints footprints;
     private final List<IrisStructurePlacement> placements = new ArrayList<>();
     private final Cache<Long, Start[]> areas = Caffeine.newBuilder().maximumSize(MAXIMUM_AREAS).build();
     private final int maximumChunks;
 
+    StructureStartReach(Engine engine, int revision, Collection<IrisStructurePlacement> placements,
+                        ToIntFunction<IrisStructurePlacement> blocks, Footprints footprints) {
+        this(engine, revision, placements, blocks, (placement, x, z) -> null, footprints);
+    }
+
     /**
      * @param blocks     how far from its start a placement can reach at most
+     * @param fallback   what a later spot can reach without settling the earlier ones
      * @param footprints what a start really touches
      */
     StructureStartReach(Engine engine, int revision, Collection<IrisStructurePlacement> placements,
-                        ToIntFunction<IrisStructurePlacement> blocks, Footprints footprints) {
+                        ToIntFunction<IrisStructurePlacement> blocks, FallbackReach fallback, Footprints footprints) {
         this.engine = engine;
         this.revision = revision;
         this.seed = engine.getSeedManager().getMantle();
         this.blocks = blocks;
+        this.fallback = fallback;
         this.footprints = footprints;
         int maximum = 0;
         for (IrisStructurePlacement placement : placements) {
@@ -73,15 +81,16 @@ final class StructureStartReach {
 
     /** The structures that may have a block in the chunk, always in the same order. */
     List<StructureStart> building(int chunkX, int chunkZ) {
-        planTogether(chunkX, chunkZ);
+        ChunkArea chunk = ChunkArea.around(chunkX, chunkZ, 0);
+        planTogether(chunk);
         List<StructureStart> found = new ArrayList<>();
-        forEachStart(chunkX, chunkZ, start -> {
-            if (!mayTouch(start, chunkX, chunkZ)) {
+        forEachStart(chunk, start -> {
+            if (!mayTouch(start, chunk)) {
                 return;
             }
             List<Site> sites = start.sites;
             // Without a final answer the structure decides itself what it has in the chunk.
-            for (Site site : sites == null ? sites(start) : sites) {
+            for (Site site : sites == null ? sites(start, placementsAt(start)) : sites) {
                 if (sites == null || site.footprint.blocks().contains(chunkX, chunkZ)) {
                     found.add(site.start);
                 }
@@ -93,10 +102,11 @@ final class StructureStartReach {
 
     /** The lowest world height a start that may touch the chunk builds at: {@link Integer#MAX_VALUE} without one, {@link Integer#MIN_VALUE} when unknown. */
     int lowestTouching(int chunkX, int chunkZ) {
-        planTogether(chunkX, chunkZ);
+        ChunkArea chunk = ChunkArea.around(chunkX, chunkZ, 0);
+        planTogether(chunk);
         int[] lowest = {Integer.MAX_VALUE};
-        forEachStart(chunkX, chunkZ, start -> {
-            if (mayTouch(start, chunkX, chunkZ)) {
+        forEachStart(chunk, start -> {
+            if (mayTouch(start, chunk)) {
                 lowest[0] = Math.min(lowest[0], lowestY(start));
             }
         });
@@ -112,20 +122,16 @@ final class StructureStartReach {
     void plan(ChunkArea chunks, Consumer<Runnable> unknown) {
         forEachStart(chunks, start -> {
             if (start.sites == null) {
-                unknown.accept(() -> start.lookAt(() -> widest(start)));
+                unknown.accept(() -> start.lookAt(() -> widest(start, chunks)));
             }
         });
     }
 
     /** Finds out what the starts near the chunk touch. That takes long for a town, and nothing waits for the others. */
-    private void planTogether(int chunkX, int chunkZ) {
+    private void planTogether(ChunkArea chunk) {
         List<Runnable> unknown = new ArrayList<>();
-        plan(ChunkArea.around(chunkX, chunkZ, 0), unknown::add);
+        plan(chunk, unknown::add);
         WorkAhead.find(engine, unknown);
-    }
-
-    private void forEachStart(int chunkX, int chunkZ, Consumer<Start> consumer) {
-        forEachStart(ChunkArea.around(chunkX, chunkZ, 0), consumer);
     }
 
     /** Every start of the grids whose placements could reach one of the chunks. */
@@ -136,7 +142,7 @@ final class StructureStartReach {
         for (int areaX = (chunks.minX() - maximumChunks) >> AREA_BITS; areaX <= (chunks.maxX() + maximumChunks) >> AREA_BITS; areaX++) {
             for (int areaZ = (chunks.minZ() - maximumChunks) >> AREA_BITS; areaZ <= (chunks.maxZ() + maximumChunks) >> AREA_BITS; areaZ++) {
                 for (Start start : areas.get(CacheKey.key(areaX, areaZ), this::scan)) {
-                    if (start.possible.overlaps(chunks)) {
+                    if (start.possible.overlaps(chunks) && start.couldReach(chunks)) {
                         consumer.accept(start);
                     }
                 }
@@ -161,21 +167,41 @@ final class StructureStartReach {
         return starts;
     }
 
-    private boolean mayTouch(Start start, int chunkX, int chunkZ) {
-        ChunkArea widest = widest(start);
-        return widest != null && widest.contains(chunkX, chunkZ);
+    private boolean mayTouch(Start start, ChunkArea chunk) {
+        ChunkArea widest = widest(start, chunk);
+        return widest != null && widest.overlaps(chunk);
     }
 
     /** The most the start may touch, null when it touches nothing. */
-    private ChunkArea widest(Start start) {
+    private ChunkArea widest(Start start, ChunkArea query) {
         if (start.sites == null) {
+            // A queued task may have been overtaken by another query for this start.
+            ChunkArea bound = start.drawn;
+            if (bound != null && !bound.overlaps(query)) {
+                return bound;
+            }
             boolean own = start.beginLook();
-            try {
-                List<Site> sites = settled(start, () -> sites(start));
-                if (sites == null) {
+            long revision = ProvisionalSampling.revision();
+            int reach = start.possible.maxX() - start.chunkX;
+            try (GenerationMeter.Section ignored = GenerationMeter.plan(GenerationMeter.Stage.STRUCTURE_PLANS, start.chunkX, start.chunkZ, reach)) {
+                List<IrisStructurePlacement> candidates = placementsAt(start);
+                // Several placements share a union and its lowest Y. Keep their ordering and resolve them together.
+                if (candidates.size() == 1 && bound == null && !query.contains(start.chunkX, start.chunkZ)
+                        && revision == ProvisionalSampling.revision()) {
+                    ChunkArea drawn = fallbackReach(candidates.getFirst(), start);
+                    if (drawn != null && !drawn.overlaps(query) && revision == ProvisionalSampling.revision()) {
+                        // Only the absolute bound is reusable. A closer query must still decide which spot wins.
+                        start.drawn = drawn;
+                        return drawn;
+                    }
+                }
+                List<Site> sites = sites(start, candidates);
+                if (revision != ProvisionalSampling.revision()) {
                     return start.possible;
                 }
                 start.sites = sites;
+            } catch (ProvisionalAnswerException notFinal) {
+                return start.possible;
             } finally {
                 if (own) {
                     start.endLook();
@@ -185,11 +211,23 @@ final class StructureStartReach {
         return start.sites.stream().map(site -> site.footprint.widest()).reduce(ChunkArea::union).orElse(null);
     }
 
-    private List<Site> sites(Start start) {
+    private ChunkArea fallbackReach(IrisStructurePlacement placement, Start start) {
+        try {
+            return fallback.of(placement, start.chunkX, start.chunkZ);
+        } catch (RuntimeException failure) {
+            GenerationFailures.rethrowEngineFailure(failure);
+            return null;
+        }
+    }
+
+    private List<IrisStructurePlacement> placementsAt(Start start) {
+        return StructurePlacementScope.startsAt(engine, start.chunkX, start.chunkZ, candidate -> chunks(candidate) > 0);
+    }
+
+    private List<Site> sites(Start start, List<IrisStructurePlacement> candidates) {
         List<Site> found = new ArrayList<>();
         int ordinal = 0;
-        for (IrisStructurePlacement placement : StructurePlacementScope.startsAt(engine, start.chunkX, start.chunkZ,
-                candidate -> chunks(candidate) > 0)) {
+        for (IrisStructurePlacement placement : candidates) {
             StructureStart own = StructureStart.of(start.chunkX, start.chunkZ, ordinal++, placement);
             Footprint footprint = footprints.of(placement, start.chunkX, start.chunkZ,
                     ChunkArea.around(start.chunkX, start.chunkZ, chunks(placement)));
@@ -200,23 +238,14 @@ final class StructureStartReach {
         return List.copyOf(found);
     }
 
-    /**
-     * Null for an answer that is not final. It is not kept, and the farthest the start could reach stands in for it: a
-     * chunk that counted too few starts would miss what they write.
-     */
-    private static <T> T settled(Start start, Supplier<T> answer) {
-        long revision = ProvisionalSampling.revision();
-        int reach = start.possible.maxX() - start.chunkX;
-        try (GenerationMeter.Section ignored = GenerationMeter.plan(GenerationMeter.Stage.STRUCTURE_PLANS, start.chunkX, start.chunkZ, reach)) {
-            T value = answer.get();
-            return ProvisionalSampling.revision() == revision ? value : null;
-        } catch (ProvisionalAnswerException notFinal) {
-            return null;
-        }
-    }
-
     private int chunks(IrisStructurePlacement placement) {
         return placement.getDistribution() == null ? 0 : Math.ceilDiv(blocks.applyAsInt(placement), 16);
+    }
+
+    @FunctionalInterface
+    interface FallbackReach {
+        /** A conservative bound in world chunks, or null when only the full planner can answer. */
+        ChunkArea of(IrisStructurePlacement placement, int chunkX, int chunkZ);
     }
 
     @FunctionalInterface
@@ -257,6 +286,7 @@ final class StructureStartReach {
         private final int chunkX;
         private final int chunkZ;
         private final ChunkArea possible;
+        private volatile ChunkArea drawn;
         private volatile List<Site> sites;
         private final AtomicBoolean looking = new AtomicBoolean();
 
@@ -264,6 +294,11 @@ final class StructureStartReach {
             this.chunkX = chunkX;
             this.chunkZ = chunkZ;
             this.possible = ChunkArea.around(chunkX, chunkZ, possibleChunks);
+        }
+
+        private boolean couldReach(ChunkArea chunks) {
+            ChunkArea bound = drawn;
+            return bound == null || sites != null || bound.overlaps(chunks);
         }
 
         /** Asks the question unless another thread is at the start, which leaves this one free for the next start. */

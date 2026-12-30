@@ -36,6 +36,7 @@ import art.arcane.iris.generation.stream.ProvisionalSampling;
 import art.arcane.iris.structure.nativegen.NativeStructurePlacementPlanner;
 import art.arcane.iris.structure.nativegen.NativeStructureStartPlan;
 
+import art.arcane.iris.pack.PackLimits;
 import art.arcane.iris.pack.loading.IrisData;
 import art.arcane.iris.pack.validation.ContentGate;
 import art.arcane.iris.structure.placement.LayoutSiteIndex.RuntimeKey;
@@ -801,6 +802,41 @@ public final class IrisStructureLocator {
         }
         Position2 origin = drawOrigin(StructurePlacementGrid.placementRng(placement, cx, cz, engine.getSeedManager().getMantle()), cx, cz);
         return new Drawn(structure, origin.getX(), origin.getZ());
+    }
+
+    /**
+     * The farthest a surface site at a later spot can reach, without resolving the earlier spots of its cell.
+     * The choice and origin are those of this spot, including a different structure on the last turns.
+     * The caller supplies a start from StructurePlacementScope and the full terrain and object clearance in blocks.
+     * Null leaves the question to the full planner.
+     */
+    public static LayoutBounds fallbackSiteBounds(Engine engine, IrisStructurePlacement placement, int cx, int cz, int clearance) {
+        if (placement.getDistribution() != StructureDistribution.RANDOM_SPREAD || placement.getAnchor() != IrisStructureAnchorMode.SURFACE
+                || !placement.hasIrisStructures() || placement.hasNativeStructures() || clearance < 0 || isFirstSpot(engine, placement, cx, cz)) {
+            return null;
+        }
+        switch (placement.resolvedTerrain().resolvedMode()) {
+            case SOURCE, PRESERVE, BORE, FORCE_CARVE -> { }
+            default -> { return null; }
+        }
+        Drawn draw = drawn(engine, placement, cx, cz);
+        if (draw == null || (draw.x() >> 4) != cx || (draw.z() >> 4) != cz) {
+            return null;
+        }
+        // LayoutSite checks containment. Only a plain site is supported here, with no separate way into a cave.
+        var layout = draw.structure().getLayout();
+        int size = draw.structure().getMaxSizeChunks();
+        if (layout == null || layout.getSite() == null || layout.planners().size() != 1
+                || size < PackLimits.MIN_STRUCTURE_SIZE_CHUNKS || size > PackLimits.MAX_STRUCTURE_SIZE_CHUNKS) {
+            return null;
+        }
+        long radius = (long) LayoutSite.radius(size) + clearance;
+        if (draw.x() - radius < Integer.MIN_VALUE || draw.x() + radius > Integer.MAX_VALUE
+                || draw.z() - radius < Integer.MIN_VALUE || draw.z() + radius > Integer.MAX_VALUE) {
+            return null;
+        }
+        return new LayoutBounds((int) (draw.x() - radius), (int) (draw.z() - radius),
+                (int) (draw.x() + radius), (int) (draw.z() + radius));
     }
 
     /** The layout a surface placement draws in the chunk, on the ground as it is before rivers; null when it draws none. */
