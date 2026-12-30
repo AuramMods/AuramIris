@@ -35,6 +35,8 @@ Use Minecraft's `/locate` commands in the Auram Iris Overworld with cheats enabl
 | `/locate biome irisworldgen:mesa_hoodoos` | Badlands | **Mesa Hoodoos** with banded terracotta spires and window arches |
 | `/locate biome irisworldgen:autumn_tundra` | Taiga | **Autumn Tundra** with golden larches and shorter young larches |
 
+With Grounded installed, grassy earthen clay can support umbrella thorns, hoodoos and window arches. Loam can support full-height drift masts and mango trees. Both sizes of larch can grow on grassy permafrost. Iris leaves these soils in place.
+
 | Structure command | Eligible terrain | What to look for |
 | --- | --- | --- |
 | `/locate structure irisworldgen:plains_camp` | Temperate Plains or Plains | **Plains Camp** with tents, paths, a campfire and loot containers |

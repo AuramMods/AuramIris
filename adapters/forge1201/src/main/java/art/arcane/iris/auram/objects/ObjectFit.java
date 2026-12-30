@@ -6,6 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -179,8 +181,21 @@ final class ObjectFit {
                 || state.is(Blocks.ORANGE_TERRACOTTA) || state.is(Blocks.RED_TERRACOTTA)
                 || state.is(Blocks.WHITE_TERRACOTTA) || state.is(Blocks.LIGHT_GRAY_TERRACOTTA)
                 || state.is(Blocks.YELLOW_TERRACOTTA) || state.is(Blocks.BROWN_TERRACOTTA));
-        return (soil || (!family.tree() && rock) || badlands)
+        return (soil || (!family.tree() && rock) || badlands
+                || groundedSupport(family, BuiltInRegistries.BLOCK.getKey(state.getBlock())))
                 && safe(state) && site.sturdy(pos, state, family.tree());
+    }
+
+    // Match the actual support block's ID. Looking up an absent optional block can return air.
+    static boolean groundedSupport(Family family, ResourceLocation id) {
+        if (id == null || !"grounded".equals(id.getNamespace())) return false;
+        return switch (family) {
+            case UMBRELLA_THORN, YOUNG_UMBRELLA_THORN, HOODOOS, WINDOW_ARCH ->
+                    id.getPath().equals("grassy_earthen_clay");
+            case DRIFT_MAST, MANGO_TREE -> id.getPath().equals("loam");
+            case GOLDEN_LARCH, YOUNG_LARCH -> id.getPath().equals("grassy_permafrost");
+            default -> false;
+        };
     }
 
     private static boolean safe(BlockState state) {

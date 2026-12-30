@@ -9,6 +9,7 @@ import java.util.Map;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
@@ -25,6 +26,7 @@ public final class ObjectFitSmoke {
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        checkGroundedSupport();
         int count = 0;
         for (Family family : Family.values()) {
             checkTerrain(ObjectAtlas.shape(family, 0, 0));
@@ -75,6 +77,29 @@ public final class ObjectFitSmoke {
         System.out.println("Iris object fit passed " + count + " shapes");
     }
 
+    // Exercise optional IDs directly. Vanilla bootstrap has no Grounded blocks to place on the pad.
+    private static void checkGroundedSupport() {
+        var allowed = Map.of(
+                "grounded:grassy_earthen_clay", EnumSet.of(Family.UMBRELLA_THORN, Family.YOUNG_UMBRELLA_THORN,
+                        Family.HOODOOS, Family.WINDOW_ARCH),
+                "grounded:loam", EnumSet.of(Family.DRIFT_MAST, Family.MANGO_TREE),
+                "grounded:grassy_permafrost", EnumSet.of(Family.GOLDEN_LARCH, Family.YOUNG_LARCH));
+        for (Family family : Family.values()) {
+            require(!ObjectFit.groundedSupport(family, null), "unknown block " + family);
+            for (var entry : allowed.entrySet()) {
+                var id = ResourceLocation.tryParse(entry.getKey());
+                require(ObjectFit.groundedSupport(family, id) == entry.getValue().contains(family),
+                        "soil scope " + family + " on " + id);
+                var alien = ResourceLocation.tryBuild("other", id.getPath());
+                require(!ObjectFit.groundedSupport(family, alien), "foreign soil " + family + " on " + alien);
+            }
+            for (String id : new String[]{"grounded:earthen_clay", "grounded:grassy_loam", "grounded:permafrost",
+                    "grounded:dirt", "minecraft:air"}) {
+                require(!ObjectFit.groundedSupport(family, ResourceLocation.tryParse(id)), "unexpected soil " + id);
+            }
+        }
+    }
+
     private static void checkShape(Shape s, int x, int z) {
         ChunkPos center = new ChunkPos(x >> 4, z >> 4);
         Pad flat = new Pad(center);
@@ -115,7 +140,7 @@ public final class ObjectFitSmoke {
         occupied.obstacle = new BlockPos(x + s.dx(last), 80 + s.dy(last), z + s.dz(last));
         for (var block : new Block[]{Blocks.CHEST, Blocks.OAK_LOG,
                 Blocks.OAK_LEAVES, Blocks.WATER, Blocks.LAVA, Blocks.OAK_SAPLING, Blocks.POPPY, Blocks.STONE,
-                Blocks.POWDER_SNOW, Blocks.SNOW_BLOCK}) {
+                Blocks.POWDER_SNOW, Blocks.SNOW_BLOCK, Blocks.DIRT, Blocks.GRASS_BLOCK}) {
             occupied.block = block.defaultBlockState();
             reject(occupied, s, x, z);
         }
@@ -128,7 +153,10 @@ public final class ObjectFitSmoke {
         occupied.obstacle = new BlockPos(x + s.dx(0), 79, z + s.dz(0));
         occupied.block = Blocks.WATER.defaultBlockState();
         reject(occupied, s, x, z);
+        occupied.denied = occupied.obstacle;
         occupied.obstacle = null;
+        reject(occupied, s, x, z);
+        occupied.denied = null;
         occupied.sturdy = false;
         reject(occupied, s, x, z);
         occupied.sturdy = true;
@@ -164,8 +192,9 @@ public final class ObjectFitSmoke {
                 reject(pad, s, -8, -8);
             }
         }
-        for (Block top : new Block[]{Blocks.SAND, Blocks.GRAVEL, Blocks.WATER, Blocks.CHEST,
-                Blocks.POWDER_SNOW, Blocks.SNOW_BLOCK, Blocks.OAK_LOG, Blocks.RED_GLAZED_TERRACOTTA}) {
+        for (Block top : new Block[]{Blocks.AIR, Blocks.SAND, Blocks.GRAVEL, Blocks.WATER, Blocks.LAVA, Blocks.CHEST,
+                Blocks.POWDER_SNOW, Blocks.SNOW_BLOCK, Blocks.OAK_LOG, Blocks.OAK_LEAVES, Blocks.RED_GLAZED_TERRACOTTA,
+                Blocks.CLAY, Blocks.MUD, Blocks.MYCELIUM, Blocks.BEDROCK}) {
             Pad pad = new Pad(center);
             pad.ground = top;
             reject(pad, s, -8, -8);
