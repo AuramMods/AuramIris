@@ -1256,3 +1256,398 @@
 +    },
 +  );
 +}
+--- a/app/lib/studio.dart
++++ b/app/lib/studio.dart
+@@ -602,11 +602,19 @@
+         if (mounted) load(pack, 'preview-check');
+       }));
+     }
++    // The browser delivers the initial link synchronously. Read it before
++    // the first shell retains saved servers, but let drafts load before Pair.
++    bool restoring = true;
++    void receiveLink(String link) {
++      if (mounted) openPairing(link: link, waitForDrafts: restoring);
++    }
++    if (host.hasTabs) host.watchPairing(receiveLink);
+     restore().whenComplete(() {
++      restoring = false;
+       if (!mounted) return;
+-      host.watchPairing((String link) {
+-        if (mounted) openPairing(link: link);
+-      });
++      if (!host.hasTabs) return host.watchPairing(receiveLink);
++      final _Pairing? pending = servers.pairing;
++      if (pending != null && pending.view == null) _showPairing(pending);
+     });
+   }
+ 
+--- a/app/lib/server/pair_page.dart
++++ b/app/lib/server/pair_page.dart
+@@ -32,6 +32,9 @@
+     try {
+       payload = decodePairingCode(extractPairingCode(link));
+     } on PairingCodeError {
++      problem = notALink;
++    } on FormatException {
++      // A malformed server key can fail base64 decoding inside a valid link.
+       problem = notALink;
+     }
+   }
+@@ -96,7 +99,11 @@
+ 
+ extension _PairPage on _Studio {
+   /// Opens the page for a link, or for a server that is not paired yet.
+-  void openPairing({String link = '', String? command}) {
++  void openPairing({
++    String link = '',
++    String? command,
++    bool waitForDrafts = false,
++  }) {
+     if (dialog != null) closePanel();
+     servers.pairing?.close();
+     final _Pairing pairing = servers.pairing = _Pairing(
+@@ -104,7 +111,7 @@
+       name: host.editorName,
+     );
+     pairing.read(link);
+-    _showPairing(pairing);
++    if (!waitForDrafts) _showPairing(pairing);
+   }
+ 
+   /// A server whose pairing ended gets another one like it.
+--- a/app/lib/server/server_side.dart
++++ b/app/lib/server/server_side.dart
+@@ -84,9 +84,19 @@
+     final bool all =
+         app.history == null ||
+         app.side == Side.iris && app.irisPage == connectionPage;
++    // A new grant can move a saved server to a different address. While
++    // its panel is pending or open, leave existing connections alone and
++    // let Pair replace the address before starting an automatic connection.
++    final _Pairing? pending = pairing;
++    final String? defer =
++        app.host.hasTabs && pending != null &&
++            (pending.view == null || app._pairs(pending))
++        ? pending.payload?.serverId
++        : null;
+     final Set<String> wanted = <String>{
+       if (all)
+-        for (final ServerProfile server in hub.servers) server.id,
++        for (final ServerProfile server in hub.servers)
++          if (server.id != defer || _kept.contains(server.id)) server.id,
+       if (app.history != null) ?drafts[app.draftId]?.id,
+       ?follow?.id,
+       ?opening?.id,
+--- /dev/null
++++ b/app/test/pairing_startup_test.dart
+@@ -0,0 +1,310 @@
++import 'dart:async';
++import 'dart:typed_data';
++
++import 'package:arcane_ui/arcane_ui.dart';
++import 'package:iris_studio/bundle_io.dart';
++import 'package:iris_studio/drafts.dart';
++import 'package:iris_studio/host.dart';
++import 'package:iris_studio/pack.dart';
++import 'package:iris_studio/revisions.dart';
++import 'package:iris_studio/server/pairing.dart';
++import 'package:iris_studio/server/server_files.dart';
++import 'package:iris_studio/server/server_hub.dart';
++import 'package:iris_studio/server/server_profiles.dart';
++import 'package:iris_studio/server/server_proof.dart';
++import 'package:iris_studio/server/transport.dart';
++import 'package:iris_studio/studio.dart';
++import 'package:iris_studio/studio_assets.dart';
++import 'package:test/test.dart';
++
++import 'draft_checks.dart';
++import 'server_fake.dart';
++
++const _old = ServerProfile(
++  fingerprint: fakeFingerprint,
++  serverKey: fakeServerKey,
++  name: 'Twin Peaks',
++  directUrl: 'http://127.0.0.1:9799',
++  packs: ['pine-coast'],
++  remember: true,
++);
++const _fresh = 'http://127.0.0.1:9800';
++const _newId = 'tok_0002EfGh';
++const _newToken = 'irs_tok_0002EfGh.bmV3';
++const _elsewhere = 'http://127.0.0.1:9801';
++
++class _Browser extends StudioHost implements AssetSource {
++  final profiles = ServerProfileStore(
++    local: MemoryKeyValueStore(),
++    session: MemoryKeyValueStore(),
++  );
++  final old = FakeNetwork(pairingServer());
++  final fresh = FakeNetwork(pairingServer());
++  final other = FakeNetwork(pairingServer());
++  final preferences = Completer<void>();
++  final saved = <String, String>{};
++  String? link =
++      '#/pair/${fakeCode(directUrl: _fresh, relayUrl: null, tokenId: _newId)}?pack=pine-coast';
++
++  _Browser() {
++    fresh.handler = pairingServer(
++      answer: () => pairAnswer(token: _newToken, tokenId: _newId),
++    );
++    fresh.tokens.add(_newToken);
++    profiles.save([_old]);
++    profiles.saveToken(_old, liveServerToken);
++  }
++
++  @override
++  bool get hasTabs => true;
++
++  @override
++  void watchPairing(void Function(String)? open) {
++    // Browser.watchPairing delivers the initial fragment synchronously.
++    if (open != null && link != null) {
++      open(link!);
++      link = null;
++    }
++  }
++
++  @override
++  ServerHub createServers() => ServerHub(
++    profiles: profiles,
++    open: (path, url, _) {
++      if (path != ConnectionPath.direct) throw StateError('Unexpected relay');
++      if (url == _old.directUrl) return old.open(path, url);
++      if (url == _fresh) return fresh.open(path, url);
++      if (url == _elsewhere) return other.open(path, url);
++      throw StateError('Unexpected address');
++    },
++    delay: Waits().call,
++    handshakeTimeout: handshakeBudget,
++    pageOrigin: 'http://127.0.0.1:9000',
++    now: () => DateTime.utc(2026, 11, 4),
++  );
++
++  @override
++  Future<String?> read(String key) async {
++    if (key == 'appearance') await preferences.future;
++    return saved[key];
++  }
++
++  @override
++  Future<void> write(String key, String value) async {
++    saved[key] = value;
++  }
++
++  @override
++  Future<void> erase(String key) async {
++    saved.remove(key);
++  }
++
++  @override
++  Future<Map<String, Uint8List>> bundle(String name) async =>
++      repositoryBundle('..', name);
++  @override
++  Future<StudioMedia> media() async => const StudioMedia({}, {}, 'Test');
++  @override
++  Future<void> sketchCode() async {}
++  @override
++  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
++}
++
++void main() {
++  late _Browser browser;
++  late StateBinding studio;
++
++  void frame() {
++    final theme = studio.build() as Theme;
++    final layout = (theme.child as SafeArea).child as LayoutBuilder;
++    layout.builder(studio.context, const BoxConstraints.tight(1400, 900));
++  }
++
++  Future<void> start() async {
++    studio = StateBinding(
++      Studio(StudioAssets(browser), browser),
++      BuildContext(
++        (_) => null,
++        services: PlatformServices(),
++        confirm: (_, _) async => false,
++        notify: (_) {},
++      ),
++      (change) => change(),
++    );
++    addTearDown(() {
++      studio.dispose();
++      browser.servers.dispose();
++    });
++    frame();
++    await settle();
++  }
++
++  Future<void> restore() async {
++    browser.preferences.complete();
++    await settle();
++    frame();
++    await settle();
++  }
++
++  // Exercise the callbacks installed by the actual Pair panel.
++  Future<void> press(String label) async {
++    final dynamic state = studio.state;
++    final content = state.dialog(650.0, 600.0) as Padding;
++    final buttons = (content.child as Column).children.last as Wrap;
++    for (final child in buttons.children) {
++      final dynamic button = child is PlatformSlot ? child.fallback : child;
++      if (button.name != label) continue;
++      button.onTap();
++      await settle();
++      frame();
++      await settle();
++      return;
++    }
++    fail('Missing action: $label');
++  }
++
++  setUp(() => browser = _Browser());
++
++  test(
++    'a new grant skips old hello and reopens the saved draft with redo',
++    () async {
++      final writer = DraftWriter(browser.drafts);
++      final original = draftPack(1);
++      final edit = original.write('biomes/0.json', {'edit': 1});
++      final history = History(original)
++        ..edit(edit)
++        ..undo();
++      expect(await writer.save(history, RevisionJournal(), 'Mine'), '');
++      browser.saved['server-drafts'] = LinkedDraft.encode({
++        writer.id: const LinkedDraft(
++          server: fakeFingerprint,
++          pack: 'pine-coast',
++          name: 'Twin Peaks',
++        ),
++      });
++      await start();
++      expect(
++        browser.old.sentTo('/v1/hello').length,
++        0,
++        reason: 'first shell before restore',
++      );
++      expect(
++        (studio.state as dynamic).dialog,
++        isNull,
++        reason: 'draft list is pending',
++      );
++      await restore();
++      expect(browser.old.opened, isEmpty);
++      expect(browser.fresh.opened, isEmpty);
++      await press('Pair');
++      expect(browser.old.opened, isEmpty);
++      expect(browser.fresh.sentTo('/v1/pair').length, 1);
++      expect(browser.profiles.load().single.directUrl, _fresh);
++      expect(browser.fresh.subscribed.any((s) => s.$2 == _newToken), isTrue);
++      expect(browser.fresh.sentTo('/v1/token').single.$2.method, 'DELETE');
++      expect(browser.servers.state(_old.id), ServerState.online);
++      final dynamic state = studio.state;
++      expect(state.draftId, writer.id);
++      expect((await browser.drafts.list()).keys, [writer.id]);
++      final reopened = state.history as History;
++      expect(reopened.current.files, original.files);
++      expect(reopened.canRedo, isTrue);
++      reopened.redo();
++      expect(reopened.current.files, edit.files);
++    },
++  );
++
++  test(
++    'cancel resumes the remembered server and leaves the other online',
++    () async {
++      final key = (await signedProof(otherSeed, 'fixture'))[serverKeyHeader]!;
++      final other = ServerProfile(
++        fingerprint: fingerprintOf(key),
++        serverKey: key,
++        name: 'Other',
++        directUrl: _elsewhere,
++        remember: true,
++      );
++      browser.other.handler = serverHandler(
++        seed: otherSeed,
++        fingerprint: other.fingerprint,
++      );
++      browser.profiles.save([_old, other]);
++      browser.profiles.saveToken(other, liveServerToken);
++      await start();
++      expect(browser.servers.state(other.id), ServerState.online);
++      await restore();
++      expect(browser.old.opened, isEmpty);
++      await press('Cancel');
++      expect(browser.servers.state(_old.id), ServerState.online);
++      expect(browser.old.sentTo('/v1/hello').length, 1);
++      expect(browser.fresh.opened, isEmpty);
++      expect(browser.other.opened, hasLength(1));
++      expect(browser.servers.state(other.id), ServerState.online);
++    },
++  );
++
++  test('a refused link preserves the old profile until dismissal', () async {
++    browser.fresh.handler = pairingServer(
++      answer: () => refusal(401, 'pairing-invalid'),
++    );
++    await start();
++    await restore();
++    await press('Pair');
++    expect(browser.fresh.sentTo('/v1/pair').length, 1);
++    expect(browser.old.opened, isEmpty);
++    expect(browser.profiles.load().single.directUrl, _old.directUrl);
++    expect(browser.profiles.token(_old)?.tokenId == liveTokenId, isTrue);
++    await press('Cancel');
++    expect(browser.servers.state(_old.id), ServerState.online);
++  });
++
++  test(
++    'without a grant the saved profile reconnects on the first frame',
++    () async {
++      browser.link = null;
++      await start();
++      expect(browser.servers.state(_old.id), ServerState.online);
++      await restore();
++      expect(browser.old.opened, hasLength(1));
++    },
++  );
++
++  test('a malformed server key still restores drafts and shows invalid-link feedback', () async {
++    final writer = DraftWriter(browser.drafts);
++    final original = draftPack(1);
++    expect(await writer.save(History(original), RevisionJournal(), 'Mine'), '');
++    final code = codeOf({
++      'v': 1,
++      'directUrl': _fresh,
++      'fingerprint': fakeFingerprint,
++      'serverKey': 'A', // Valid alphabet, impossible base64url length.
++      'tokenId': _newId,
++      'secret': pairSecret,
++      'expiresAt': DateTime.utc(2030).toIso8601String(),
++    });
++    browser.link = '#/pair/$code';
++
++    await start();
++    final dynamic state = studio.state;
++    expect(state.dialog, isNull);
++    await restore();
++    expect(state.recent[writer.id], 'Mine');
++    final content = state.dialog(650.0, 600.0) as Padding;
++    final rows = (content.child as Column).children;
++    final feedback = (rows.first as Column).children.first as Text;
++    expect(feedback.data, 'This is not a pairing link.');
++    expect(rows.whereType<TextInput>().single.label, 'Pairing link');
++    expect((rows.last as Wrap).children, hasLength(1));
++    await press('Cancel');
++
++    expect(state.dialog, isNull);
++    expect((await browser.drafts.load(writer.id))!.pack.files, original.files);
++    expect(browser.fresh.opened, isEmpty);
++    expect(browser.old.sentTo('/v1/pair'), isEmpty);
++    expect(browser.servers.state(_old.id), ServerState.online);
++    final saved = browser.profiles.load().single;
++    expect(saved.directUrl, _old.directUrl);
++    expect(browser.profiles.token(saved)?.tokenId == liveTokenId, isTrue);
++  });
++}

@@ -154,8 +154,8 @@ printf 'Mod written to %s\n' "$mod"
 
 ## Reference results and licenses
 
-For an optional source comparison, run the following against the original
-65-path manifest. The initial build used Python 3.12.9 and zlib 1.2.12.
+For an optional source comparison, run the following against the current
+68-path manifest. The initial build used Python 3.12.9 and zlib 1.2.12.
 Compression versions can change the index bytes.
 
 ```bash

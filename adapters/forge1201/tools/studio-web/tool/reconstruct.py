@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconstruct the 65-path Studio source overlay without Dart or a build."""
+"""Reconstruct the 68-path Studio source overlay without Dart or a build."""
 from __future__ import annotations
 import argparse, hashlib, json, shutil, subprocess, tarfile, tempfile
 from pathlib import Path, PurePosixPath
@@ -47,11 +47,11 @@ def main() -> int:
     ap.add_argument('--evidence',type=Path)
     args=ap.parse_args()
     expected=json.loads(args.manifest.read_text())
-    if expected['unique_paths'] != 65 or expected['layer_counts'] != {'webmedia':15,'webnames':42,'previewui':9}:
-        raise RuntimeError('manifest does not describe the expected 42/15/9 overlay')
+    if expected['unique_paths'] != 68 or expected['layer_counts'] != {'webmedia':15,'webnames':42,'previewui':13}:
+        raise RuntimeError('manifest does not describe the expected 42/15/13 overlay')
     if args.evidence:
         evidence=args.evidence.read_text()
-        if 'webnames 42' not in evidence or 'previewui 9' not in evidence or 'webmedia 15' not in evidence or 'actual merged paths 65' not in evidence:
+        if 'webnames 42' not in evidence or 'previewui 13' not in evidence or 'webmedia 15' not in evidence or 'actual merged paths 68' not in evidence:
             raise RuntimeError('webbuild overlay evidence does not match the manifest')
     with tempfile.TemporaryDirectory(prefix='studio-source-reconstruct-') as name:
         root=safe_extract(args.source_archive.resolve(),Path(name))
