@@ -1,5 +1,6 @@
 package art.arcane.iris.generation.mantle;
 
+import art.arcane.iris.generation.memory.ChunksInFlight;
 import art.arcane.iris.generation.memory.MemoryBudget;
 import art.arcane.volmlib.util.cache.CacheKey;
 import art.arcane.volmlib.util.mantle.runtime.Mantle;
@@ -344,6 +345,59 @@ public class ObjectSourcePlanCacheTest {
                 () -> cache.acquire(7, 8, 7, 8, 7, () -> planTouching(new int[]{7, 8}))));
         ObjectSourcePlan expected = planTouching(new int[]{7, 8});
         assertSame(expected, cache.acquire(7, 8, 7, 8, 7, () -> expected));
+    }
+
+    @Test
+    public void overlappingDestinationsReusePlansAfterAZeroLimitUntilIdle() {
+        MemoryBudget budget = new MemoryBudget(() -> -16L * 1024 * 1024);
+        ObjectSourcePlanCache cache = new ObjectSourcePlanCache("Source plans", ObjectContinuationBundle.Kind.BIOME, budget);
+        ObjectSourcePlan expected = planTouching(new int[]{0, 0}, new int[]{1, 0});
+        assertSame(expected, cache.acquire(0, 0, 0, 0, 1, () -> expected));
+        assertEquals(0L, cache.estimatedSize());
+        budget.rebalance();
+
+        // Six sources are shared by the two adjacent 3x3 neighbourhoods.
+        for (int destination = 0; destination <= 1; destination++) {
+            for (int x = 0; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    ObjectSourcePlan plan = cache.acquire(x, z, destination, 0, 1,
+                            () -> planTouching(new int[]{0, 0}, new int[]{1, 0}));
+                    assertEquals(expected.mutationsFor(destination, 0), plan.mutationsFor(destination, 0));
+                }
+            }
+            budget.rebalance();
+        }
+        assertEquals(0L, budget.budgetBytes());
+        assertEquals(7L, cache.stats().builds());
+        assertEquals(6L, cache.stats().drained());
+        assertEquals(6L, cache.estimatedSize());
+
+        budget.startWindow();
+        budget.rebalance();
+        assertEquals(6L, cache.estimatedSize());
+        budget.startWindow();
+        budget.rebalance();
+        assertEquals(0L, cache.stats().limitBytes());
+        assertEquals(0L, cache.estimatedSize());
+    }
+
+    @Test
+    public void workingSetUsesFullEntryWeightsAndBoundsLargePlans() {
+        ObjectSourcePlanCache cache = limited(1024L * 1024L);
+        ObjectSourcePlan plan = planTouching(new int[]{0, 0}, new int[]{1, 0});
+        cache.acquire(0, 0, 0, 0, 1, () -> plan);
+        long fullWeight = cache.participant().weightBytes();
+        cache.acquire(0, 0, 1, 0, 1, () -> plan);
+        assertEquals(fullWeight * ChunksInFlight.COUNT, cache.participant().neededBytes());
+
+        cache.clear();
+        assertEquals(0L, cache.participant().neededBytes());
+        ObjectSourcePlan large = new ObjectSourcePlan(List.of(new ObjectDestinationTransaction.SetMutation(
+                new ObjectDestinationTransaction.DataKey(0, 4, 0, String.class), "x".repeat(512 * 1024), false)));
+        cache.acquire(0, 0, 0, 0, 0, () -> large);
+        assertEquals("A source confined to its own chunk cannot be reused", 0L, cache.participant().neededBytes());
+        cache.acquire(0, 0, 0, 0, 1, () -> large);
+        assertEquals(4L << 20, cache.participant().neededBytes());
     }
 
     @Test

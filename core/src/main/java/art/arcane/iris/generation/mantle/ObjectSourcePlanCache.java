@@ -4,6 +4,7 @@ import art.arcane.iris.generation.concurrent.GenerationWait;
 import art.arcane.iris.generation.cache.HeapBytes;
 import art.arcane.iris.generation.memory.CacheMeter;
 import art.arcane.iris.generation.memory.CaffeineParticipant;
+import art.arcane.iris.generation.memory.ChunksInFlight;
 import art.arcane.iris.generation.memory.MemoryBudget;
 import art.arcane.iris.generation.runtime.GenerationMeter;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -28,6 +29,9 @@ final class ObjectSourcePlanCache {
     static final int NOWHERE = -1;
     private static final long ENTRY_BYTES = HeapBytes.object(HeapBytes.references(4L) + 2L * Integer.BYTES);
 
+    /** Bound the allowance on a full heap even when a single source places an unusually large object. */
+    private static final long MAX_WORKING_SET_BYTES = 4L << 20;
+
     private final ObjectContinuationBundle.Kind kind;
     private final GenerationMeter.Stage stage;
     private final CacheMeter meter = new CacheMeter();
@@ -44,7 +48,7 @@ final class ObjectSourcePlanCache {
         this.kind = kind;
         stage = kind == ObjectContinuationBundle.Kind.FLOATING ? GenerationMeter.Stage.FLOATING_OBJECTS : GenerationMeter.Stage.OBJECTS;
         state = new State(Long.MAX_VALUE);
-        participant = new CaffeineParticipant(name, () -> state.plans, meter);
+        participant = new CaffeineParticipant(name, () -> state.plans, meter, () -> state.neededBytes());
         budget.register(participant);
     }
 
@@ -182,6 +186,10 @@ final class ObjectSourcePlanCache {
             Entry entry = current.plans.getIfPresent(source);
             if (entry == null) {
                 entry = new Entry(build(builder), new Visitors(reach));
+                if (reach > 0) {
+                    current.reusableSources.increment();
+                    current.sourceBytes.add(entry.weight());
+                }
                 if (entry.weight() <= current.limit()) {
                     current.plans.put(source, entry);
                 }
@@ -251,6 +259,11 @@ final class ObjectSourcePlanCache {
         private final Policy.Eviction<Long, Entry> eviction;
         private final ConcurrentHashMap<Long, Pending> pending = new ConcurrentHashMap<>();
 
+        // Measure full entries before admission. At a zero limit nothing is retained, and drained indexes
+        // alone understate what the next neighbourhood needs.
+        private final LongAdder reusableSources = new LongAdder();
+        private final LongAdder sourceBytes = new LongAdder();
+
         private State(long limitBytes) {
             // Every chunk stores plans here, and waking a pool thread for each store costs more than evicting in place.
             plans = Caffeine.newBuilder()
@@ -259,6 +272,10 @@ final class ObjectSourcePlanCache {
                     .weigher((Long key, Entry entry) -> entry.weight())
                     .build();
             eviction = plans.policy().eviction().orElseThrow();
+        }
+
+        private long neededBytes() {
+            return Math.min(MAX_WORKING_SET_BYTES, ChunksInFlight.bytes(sourceBytes.sum(), reusableSources.sum()));
         }
 
         private long limit() {
