@@ -8,7 +8,7 @@ def irisRoot = file(providers.gradleProperty('irisRoot').getOrElse('../..')).can
 apply from: new File(irisRoot, 'gradle/java21-runtime-exclusions.gradle')
 
 group = 'art.arcane.iris'
-version = providers.gradleProperty('irisVersion').getOrElse('5.3.2')
+version = providers.gradleProperty('irisVersion').getOrElse('5.3.3')
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 minecraft {

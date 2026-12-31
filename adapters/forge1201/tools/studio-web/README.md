@@ -35,7 +35,7 @@ adapter="$root/adapters/forge1201"
 tools="$adapter/tools/studio-web"
 mkdir -p "$root/build"
 work=$(mktemp -d "$root/build/studio-web.XXXXXXXX")
-version=5.3.2
+version=5.3.3
 rev=8c2953629c908931c32347d971ad276f077238c3
 studio="$work/studio.git"
 git init --bare "$studio"
@@ -149,7 +149,7 @@ printf 'Mod written to %s\n' "$mod"
 ```
 
 `stageStudioWeb` and `processResources` put the site under
-`META-INF/auramiris/studio/` in `build/libs/AuramIris-5.3.2.jar`. Keep
+`META-INF/auramiris/studio/` in `build/libs/AuramIris-5.3.3.jar`. Keep
 `iris.zip`, the site ZIP and the packaging receipt outside the mod.
 
 ## Reference results and licenses
