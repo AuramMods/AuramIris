@@ -93,12 +93,19 @@ public final class ForgeGeneratedEntity {
         return owns(entity, pos) && pristineEntity(entity);
     }
 
-    private static String blockId(BlockEntity entity) {
+    static boolean pendingHall(BlockPos pos, String block, String type, CompoundTag data) {
+        var receipt = data.getCompound(KEY);
+        return isAuthorizedHallPair(block, type) && block.equals(receipt.getString("block"))
+                && receipt.contains("pos", Tag.TAG_LONG) && receipt.getLong("pos") == pos.asLong()
+                && !receipt.getBoolean(TILE) && !receipt.getBoolean(LOOT);
+    }
+
+    static String blockId(BlockEntity entity) {
         var id = BuiltInRegistries.BLOCK.getKey(entity.getBlockState().getBlock());
         return id == null ? "" : id.toString();
     }
 
-    private static String typeId(BlockEntity entity) {
+    static String typeId(BlockEntity entity) {
         var id = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType());
         return id == null ? "" : id.toString();
     }

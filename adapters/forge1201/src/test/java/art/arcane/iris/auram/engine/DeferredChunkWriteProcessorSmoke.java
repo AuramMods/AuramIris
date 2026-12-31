@@ -308,7 +308,7 @@ public final class DeferredChunkWriteProcessorSmoke {
         if (!condition) throw new AssertionError(message);
     }
 
-    private static final class TestWorld implements NativeWorld, BindingHooks {
+    static final class TestWorld implements NativeWorld, BindingHooks {
         final Thread owner = Thread.currentThread();
         final NativeBlockState chest;
         final NativeBlockState stone;

@@ -23,6 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /** Per-level, server-thread consumer. Only coordinates and resumable scans live between ticks. */
 public final class DeferredChunkWriteProcessor implements AutoCloseable {
@@ -36,6 +37,7 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
     private final LinkedHashMap<ChunkKey, DeferredMantlePass> queue = new LinkedHashMap<>();
     private final Set<ChunkKey> players = new LinkedHashSet<>();
     private final Set<ChunkKey> forced = new LinkedHashSet<>();
+    private ChunkKey requestedTile;
     private int refresh;
     private boolean ticking;
     private boolean closed;
@@ -113,6 +115,16 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
         offer(new ChunkKey(chunkX, chunkZ));
     }
 
+    // A cold request may take several ticks. Give the newly resident chunk one turn before
+    // the rotating backlog, within the normal per-tick budget and all the usual write guards.
+    void requestHallConfig(int x, int z, ForgeWorldManager manager) {
+        requireOpen();
+        var key = new ChunkKey(x, z);
+        if (!available() || !IrisSettings.get().getWorld().isPostLoadBlockUpdates() || !ready(key)) return;
+        offer(key);
+        if (!mantle.isChunkLoaded(x, z) && manager.warmHall(mantle, x, z)) requestedTile = key;
+    }
+
     private void offer(ChunkKey key) {
         if (queue.containsKey(key)) return;
         // This is a bounded set of hints. Eviction never acknowledges a mantle record or flag.
@@ -148,7 +160,14 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
         ticking = true;
         try {
             // Snapshot only the bounded prefix. Reentrant player changes may remove or append keys.
-            var batch = queue.keySet().stream().limit(budget).toList();
+            var keys = queue.keySet().stream();
+            var request = requestedTile;
+            if (request != null && !queue.containsKey(request)) requestedTile = null;
+            else if (request != null && mantle.isChunkLoaded(request.x(), request.z())) {
+                requestedTile = null;
+                keys = Stream.concat(Stream.of(request), keys.filter(key -> !key.equals(request)));
+            }
+            var batch = keys.limit(budget).toList();
             for (var key : batch) {
                 if (!available()) break;
                 var pass = queue.remove(key);
@@ -174,12 +193,17 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
         return new TickReport(inspected, completed, queue.size(), failures, !available());
     }
 
-    private boolean process(ChunkKey key, DeferredMantlePass pass) throws Exception {
+    private boolean ready(ChunkKey key) {
         if (forced.contains(key) && !players.contains(key)
                 && engine.getPlatformHooks().isPregeneratorActive(engine)) return false;
         for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
             if (!world.isChunkLoaded(key.x() + dx, key.z() + dz)) return false;
         }
+        return true;
+    }
+
+    private boolean process(ChunkKey key, DeferredMantlePass pass) throws Exception {
+        if (!ready(key)) return false;
         try (var pin = new Pin()) {
             if (!mantle.withLoadedChunk(key.x(), key.z(), pin)) return false;
             return pass.run(pin.chunk);

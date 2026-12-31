@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.halls;
 
+import art.arcane.iris.auram.engine.ForgeDeferredWrites;
 import art.arcane.iris.auram.halls.HallVaultClaims.Result;
 import art.arcane.iris.auram.halls.HallVaultClaims.Tier;
 import com.mojang.logging.LogUtils;
@@ -70,10 +71,15 @@ public final class HallVaultEntity extends BlockEntity {
         if (!(level instanceof ServerLevel owner) || !owner.getServer().isSameThread()
                 || !(player instanceof ServerPlayer user) || isRemoved()) return InteractionResult.PASS;
         Tier tier = tier();
-        if (!claims.configured(tier)) return InteractionResult.PASS;
+        if (tier == null) return InteractionResult.PASS;
         Item required = tier == Tier.OMINOUS ? ProvingHalls.OMINOUS_KEY.get() : ProvingHalls.KEY.get();
-        Inventory inventory = user.getInventory();
         ItemStack held = user.getItemInHand(hand);
+        if (!readyForKey(tier, held, required, () -> {
+            if (user.level() == owner && user.isAlive() && !user.isSpectator() && user.canReach(worldPosition, 1.5)) {
+                ForgeDeferredWrites.requestHallConfig(owner, this);
+            }
+        })) return InteractionResult.PASS;
+        Inventory inventory = user.getInventory();
         UUID id = user.getUUID();
         Result result;
         try {
@@ -100,6 +106,12 @@ public final class HallVaultEntity extends BlockEntity {
             }
         }
         return InteractionResult.CONSUME;
+    }
+
+    boolean readyForKey(Tier tier, ItemStack held, Item required, Runnable requestConfig) {
+        if (claims.configured(tier)) return true;
+        if (held.is(required)) requestConfig.run();
+        return false;
     }
 
     private boolean live(ServerLevel owner, ServerPlayer user, UUID id, Tier tier) {

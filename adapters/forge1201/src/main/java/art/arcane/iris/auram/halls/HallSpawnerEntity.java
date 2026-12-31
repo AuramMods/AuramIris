@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.halls;
 
+import art.arcane.iris.auram.engine.ForgeDeferredWrites;
 import art.arcane.iris.auram.halls.ProvingHalls.TrialSpawnerState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -28,6 +29,7 @@ import net.minecraftforge.fml.common.Mod;
 
 import java.util.ArrayList;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 @Mod.EventBusSubscriber(modid = ProvingHalls.MOD_ID)
 public final class HallSpawnerEntity extends BlockEntity {
@@ -120,10 +122,12 @@ public final class HallSpawnerEntity extends BlockEntity {
     }
 
     public static void tick(Level world, BlockPos pos, BlockState state, HallSpawnerEntity spawner) {
-        if (!(world instanceof ServerLevel level) || spawner.authored == null || spawner.isRemoved()
+        if (!(world instanceof ServerLevel level) || spawner.isRemoved()
                 || level.getDifficulty() == Difficulty.PEACEFUL || !level.getServer().isSameThread()) return;
         long now = level.getGameTime();
-        if ((now + pos.asLong()) % 10 != 0 || !spawner.generated()) return;
+        if ((now + pos.asLong()) % 10 != 0) return;
+        if (!spawner.readyForWave(() -> !spawner.nearby(level).isEmpty(),
+                () -> ForgeDeferredWrites.requestHallConfig(level, spawner)) || !spawner.generated()) return;
         var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
         if (chunk == null || chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK) != spawner) return;
         if (spawner.advance(level, now)) chunk.setUnsaved(true);
@@ -131,6 +135,12 @@ public final class HallSpawnerEntity extends BlockEntity {
         BlockState display = state.setValue(ProvingHalls.TRIAL_SPAWNER_STATE, spawner.phase(now))
                 .setValue(ProvingHalls.OMINOUS, spawner.wave != null && spawner.wave.ominous);
         if (display != state) level.setBlock(pos, display, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+    }
+
+    boolean readyForWave(BooleanSupplier hasPlayer, Runnable requestConfig) {
+        if (authored != null) return true;
+        if (hasPlayer.getAsBoolean()) requestConfig.run();
+        return false;
     }
 
     private TrialSpawnerState phase(long now) {
@@ -146,6 +156,15 @@ public final class HallSpawnerEntity extends BlockEntity {
                 && level.getServer().getPlayerList().getPlayer(player.getUUID()) == player;
     }
 
+    private ArrayList<ServerPlayer> nearby(ServerLevel level) {
+        var nearby = new ArrayList<ServerPlayer>();
+        var center = Vec3.atCenterOf(worldPosition);
+        level.getEntities(EntityTypeTest.forClass(ServerPlayer.class), new AABB(worldPosition).inflate(RANGE),
+                player -> eligible(level, player) && player.distanceToSqr(center) <= RANGE * RANGE, nearby, HallWave.LIMIT);
+        nearby.removeIf(player -> !HallWaveMobs.visible(level, worldPosition, player));
+        return nearby;
+    }
+
     private boolean advance(ServerLevel level, long now) {
         if (wave != null && wave.cooling()) {
             if (!wave.ready(now)) return false;
@@ -156,11 +175,7 @@ public final class HallSpawnerEntity extends BlockEntity {
             return wave.eject(now, (player, key) -> eject(level, player, key));
         }
 
-        var nearby = new ArrayList<ServerPlayer>();
-        var center = Vec3.atCenterOf(worldPosition);
-        level.getEntities(EntityTypeTest.forClass(ServerPlayer.class), new AABB(worldPosition).inflate(RANGE),
-                player -> eligible(level, player) && player.distanceToSqr(center) <= RANGE * RANGE, nearby, HallWave.LIMIT);
-        nearby.removeIf(player -> !HallWaveMobs.visible(level, worldPosition, player));
+        var nearby = nearby(level);
         if (nearby.isEmpty()) return false;
 
         boolean changed = false;

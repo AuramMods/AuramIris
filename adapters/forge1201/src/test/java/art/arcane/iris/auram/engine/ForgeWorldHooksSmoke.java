@@ -1,5 +1,8 @@
 package art.arcane.iris.auram.engine;
 
+import art.arcane.iris.auram.engine.DeferredChunkWriteProcessorSmoke.TestWorld;
+import art.arcane.iris.auram.halls.HallDemandFixture;
+import art.arcane.iris.generation.block.TileData;
 import art.arcane.iris.generation.memory.HeapHeadroomMonitor;
 import art.arcane.iris.generation.runtime.EngineTarget;
 import art.arcane.iris.generation.runtime.EngineWorldManagerProvider;
@@ -12,8 +15,14 @@ import art.arcane.iris.spi.IrisServices;
 import art.arcane.iris.structure.object.IrisObjectPlacement;
 import art.arcane.iris.world.IrisWorld;
 import art.arcane.iris.world.loot.LootDraw;
+import art.arcane.iris.world.storage.matter.TileWrapper;
+import art.arcane.volmlib.nativelib.terrain.NativeBlockState;
+import art.arcane.volmlib.util.collection.KMap;
 import art.arcane.volmlib.util.mantle.flag.MantleFlag;
 import art.arcane.volmlib.util.matter.MatterUpdate;
+import com.google.gson.Gson;
+import com.google.gson.JsonParser;
+import com.google.gson.reflect.TypeToken;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -31,6 +40,7 @@ import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.properties.ChestType;
 
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -63,7 +73,8 @@ public final class ForgeWorldHooksSmoke {
     private static void session(Path root, RegistryAccess registries, WarmWorker worker) throws Exception {
         try (var platform = ForgePlatform.bind(root.resolve("iris"), registries, Thread.currentThread())) {
             var input = PilotPack.install(platform.packsFolder().toPath(), -64, 384, 384);
-            var world = IrisWorld.builder().platformIdentity("minecraft:overworld").name("minecraft_overworld")
+            var live = new TestWorld(hallState("irisworldgen:vault"), hallState("irisworldgen:trial_spawner"));
+            var world = IrisWorld.builder().platformIdentity(live.name()).platformWorld(live).name("minecraft_overworld")
                     .worldFolder(root.toFile()).seed(104729L).minHeight(-64).maxHeight(320).build();
             var data = IrisData.openRuntime(input.toFile());
             var target = new EngineTarget(world, data.getDimensionLoader().load("auram"), data);
@@ -83,7 +94,10 @@ public final class ForgeWorldHooksSmoke {
                     } finally {
                         chunk.release();
                     }
-                    loot(root, platform);
+                    var pack = OverworldPack.install(root.resolve("test-pack"));
+                    storeHall(engine, pack, -1, "vault");
+                    storeHall(engine, pack, 0, "breeze");
+                    loot(pack, platform);
                 } else {
                     require(!mantle.isChunkLoaded(-33, 2), "expected cold plate");
                     worker.checkWarmups(engine);
@@ -91,10 +105,36 @@ public final class ForgeWorldHooksSmoke {
                     require(!mantle.withLoadedChunk(-34, 2, c -> true), "created absent slot");
                     require(mantle.withLoadedChunk(-33, 2, c -> c.isFlagged(MantleFlag.REAL)
                             && c.get(1, 3, 5, MatterUpdate.class).isUpdate()), "lost persisted update");
+                    worker.checkHall(engine, live, -1, "irisworldgen:vault");
+                    worker.checkHall(engine, live, 0, "irisworldgen:trial_spawner");
                 }
             } finally {
                 engine.close();
             }
+        }
+    }
+
+    // Vanilla registries lack the two Forge blocks. Only their material keys are read by the tile pass.
+    private static NativeBlockState hallState(String id) {
+        return (NativeBlockState) Proxy.newProxyInstance(NativeBlockState.class.getClassLoader(),
+                new Class<?>[]{NativeBlockState.class}, (proxy, method, args) -> {
+                    if ("materialKey".equals(method.getName())) return id;
+                    throw new AssertionError("Unexpected hall query " + method);
+                });
+    }
+
+    private static void storeHall(IrisEngine engine, Path pack, int x, String name) throws Exception {
+        var file = pack.resolve("snippet/object-block-replacer/proving-halls/" + name + ".json");
+        var tile = JsonParser.parseString(Files.readString(file)).getAsJsonObject().getAsJsonObject("replace")
+                .getAsJsonArray("palette").get(0).getAsJsonObject().getAsJsonObject("tileData");
+        KMap<String, Object> properties = new Gson().fromJson(tile, new TypeToken<KMap<String, Object>>() {}.getType());
+        var chunk = engine.getMantle().getMantle().useChunk(x >> 4, 2);
+        try {
+            chunk.flag(MantleFlag.REAL, true);
+            chunk.getOrCreate(0).<TileWrapper>slice(TileWrapper.class).set(x & 15, 3, 5,
+                    new TileWrapper(new TileData(tile.get("id").getAsString(), properties)));
+        } finally {
+            chunk.release();
         }
     }
 
@@ -110,6 +150,61 @@ public final class ForgeWorldHooksSmoke {
         void runRead() throws Exception {
             require(reads.size() == 1, "expected one queued read, got " + reads.size());
             schedule(reads.remove(), 0, TimeUnit.SECONDS).get(30, TimeUnit.SECONDS);
+        }
+
+        void checkHall(IrisEngine engine, TestWorld live, int x, String id) throws Exception {
+            var manager = (ForgeWorldManager) engine.getWorldManager();
+            var mantle = engine.getMantle().getMantle();
+            var pos = new BlockPos(x, -61, 37);
+            int cx = x >> 4;
+            require(heap.pressure() > 0 && !mantle.isChunkLoaded(cx, 2), "expected pressure and a cold hall");
+            var stamp = new CompoundTag();
+            stamp.putString("block", id);
+            stamp.putLong("pos", pos.asLong());
+            var data = new CompoundTag();
+            data.put("irisworldgen:generated", stamp);
+            var hall = new HallDemandFixture(pos, id);
+            var callbacks = new DeferredChunkWriteProcessor.Callbacks(tile -> {
+                require(tile.position().x() == x && tile.position().y() == -61 && tile.position().z() == 37,
+                        "wrong hall position");
+                var payload = tile.tile().getProperties();
+                require(id.equals(payload.get("id")) && hall.apply(ForgeTileLootCallbacks.compound(payload)),
+                        "hall rejected the authored payload");
+                return DeferredChunkWriteProcessor.ApplyResult.APPLIED;
+            }, custom -> { throw new AssertionError("custom"); }, loot -> { throw new AssertionError("loot"); }, live);
+            try (var processor = DeferredChunkWriteProcessor.open(engine, live, callbacks)) {
+                ForgeDeferredWrites.requestHallConfig(pos, id, id, new CompoundTag(), processor, manager);
+                ForgeDeferredWrites.requestHallConfig(pos.above(), id, id, data, processor, manager);
+                ForgeDeferredWrites.requestHallConfig(pos, id, "minecraft:spawner", data, processor, manager);
+                stamp.putBoolean("tile", true);
+                ForgeDeferredWrites.requestHallConfig(pos, id, id, data, processor, manager);
+                stamp.remove("tile");
+                live.missing = true;
+                ForgeDeferredWrites.requestHallConfig(pos, id, id, data, processor, manager);
+                live.missing = false;
+                require(reads.isEmpty() && processor.queuedChunks() == 0, "invalid hall requested work");
+
+                Runnable request = () -> ForgeDeferredWrites.requestHallConfig(pos, id, id, data, processor, manager);
+                require(!hall.ready(false, request) && reads.isEmpty(), "wrong key or absent player triggered demand");
+                processor.enqueue(99, 99);
+                for (int tick = 0; tick < 20; tick++) {
+                    manager.prefetch(mantle, cx, 2);
+                    require(!hall.ready(true, request), "hall activated before its configuration arrived");
+                }
+                require(!mantle.isChunkLoaded(cx, 2), "synchronous hall read");
+                runRead();
+                require(processor.tick(1).completed() == 1 && hall.ready(true, () -> {
+                    throw new AssertionError("configured hall requested another read");
+                }), "cold hall did not receive its configuration ahead of background hints");
+                mantle.trim(-1);
+                mantle.unloadTectonicPlate(Integer.MAX_VALUE);
+                require(!mantle.isChunkLoaded(cx, 2), "failed to evict hall");
+                for (int tick = 0; tick < 29; tick++) {
+                    now += TimeUnit.MILLISECONDS.toNanos(500);
+                    ForgeDeferredWrites.requestHallConfig(pos, id, id, data, processor, manager);
+                }
+                require(reads.isEmpty(), "stale pending hall bypassed backoff");
+            }
         }
 
         void checkWarmups(IrisEngine engine) throws Exception {
@@ -155,8 +250,8 @@ public final class ForgeWorldHooksSmoke {
         }
     }
 
-    private static void loot(Path root, ForgePlatform platform) {
-        var pack = IrisData.openRuntime(OverworldPack.install(root.resolve("test-pack")).toFile());
+    private static void loot(Path installed, ForgePlatform platform) {
+        var pack = IrisData.openRuntime(installed.toFile());
         try {
             var placement = IrisObjectPlacement.filledFrom("buildings/ruin");
             var table = ForgeTileLootCallbacks.pickPlacement(placement, pack,

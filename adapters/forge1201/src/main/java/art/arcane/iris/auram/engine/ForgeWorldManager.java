@@ -29,6 +29,7 @@ final class ForgeWorldManager implements EngineWorldManager {
     private final HeapHeadroomMonitor heap;
     private final LongSupplier nanoTime;
     private final LinkedHashMap<Plate, Long> prefetches = new LinkedHashMap<>();
+    private final LinkedHashMap<Plate, Long> hallRequests = new LinkedHashMap<>();
     private Warmup queued;
     private volatile boolean reading;
     private volatile int entities;
@@ -62,14 +63,27 @@ final class ForgeWorldManager implements EngineWorldManager {
     // Only the owner touches this history. Rejected hints never move the retry deadline.
     synchronized void prefetch(Mantle<Matter> expected, int x, int z) {
         if (queued != null || reading || maintenance.isShutdown() || heap.pressure() > 0) return;
+        if (admit(prefetches, x, z)) submit(new Warmup(expected, x, z, true));
+    }
+
+    // A visible spawner can ask every ten ticks. Cap retries even for a missing payload.
+    // A previous speculative attempt must not throttle the first real interaction.
+    synchronized boolean warmHall(Mantle<Matter> expected, int x, int z) {
+        if (reading || maintenance.isShutdown() || queued != null && !queued.speculative()
+                || !admit(hallRequests, x, z)) return false;
+        warm(expected, x, z);
+        return true;
+    }
+
+    private boolean admit(LinkedHashMap<Plate, Long> history, int x, int z) {
         var plate = new Plate(x >> 5, z >> 5);
         long now = nanoTime.getAsLong();
-        Long last = prefetches.get(plate);
-        if (last != null && now - last < RETRY_NANOS) return;
-        prefetches.remove(plate);
-        prefetches.put(plate, now);
-        if (prefetches.size() > 512) prefetches.remove(prefetches.keySet().iterator().next());
-        submit(new Warmup(expected, x, z, true));
+        Long last = history.get(plate);
+        if (last != null && now - last < RETRY_NANOS) return false;
+        history.remove(plate);
+        history.put(plate, now);
+        if (history.size() > 512) history.remove(history.keySet().iterator().next());
+        return true;
     }
 
     // A queued hint may be discarded under pressure. Give its slot to an interaction or

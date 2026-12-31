@@ -382,7 +382,7 @@ public final class ForgeTileLootCallbacks {
         return normalized.indexOf(':') < 0 ? "minecraft:" + normalized : normalized;
     }
 
-    private static CompoundTag compound(Map<?, ?> source) {
+    static CompoundTag compound(Map<?, ?> source) {
         CompoundTag result = new CompoundTag();
         if (source == null) {
             return result;

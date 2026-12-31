@@ -10,11 +10,13 @@ import art.arcane.volmlib.nativelib.terrain.NativeBlockPoint;
 import art.arcane.volmlib.util.mantle.runtime.Mantle;
 import art.arcane.volmlib.util.matter.Matter;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -183,7 +185,34 @@ public final class ForgeDeferredWrites implements AutoCloseable {
         if (wait) event.setCanceled(true);
     }
 
-    private static ForgeDeferredWrites removalOwner(ServerLevel level, BlockPos pos) {
+    // Only a matching-key use or a spawner with an eligible nearby player calls this.
+    // Never apply the tile here. The normal deferred pass rechecks ownership and pristine state.
+    public static void requestHallConfig(ServerLevel level, BlockEntity entity) {
+        var pos = entity.getBlockPos();
+        var writes = activeOwner(level, pos);
+        if (writes == null || entity.isRemoved() || entity.getLevel() != level
+                || !entity.getType().isValid(entity.getBlockState())) return;
+        var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        if (chunk == null || chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK) != entity
+                || chunk.getBlockState(pos) != entity.getBlockState()) return;
+        EngineLifecycleTasks.run(writes.engine, "auram_hall_config", () -> {
+            // Binding can open SavedData. Leave that to the normal tick, including after a session change.
+            if (writes.processor != null && writes.markers.current()
+                    && writes.manager == writes.engine.getWorldManager()) {
+                requestHallConfig(pos, ForgeGeneratedEntity.blockId(entity), ForgeGeneratedEntity.typeId(entity),
+                        entity.getPersistentData(), writes.processor, writes.manager);
+            }
+        });
+    }
+
+    static void requestHallConfig(BlockPos pos, String block, String type, CompoundTag data,
+                                  DeferredChunkWriteProcessor processor, ForgeWorldManager manager) {
+        if (ForgeGeneratedEntity.pendingHall(pos, block, type, data)) {
+            processor.requestHallConfig(pos.getX() >> 4, pos.getZ() >> 4, manager);
+        }
+    }
+
+    private static ForgeDeferredWrites activeOwner(ServerLevel level, BlockPos pos) {
         if (!level.getServer().isSameThread() || level != level.getServer().overworld()
                 || !(level.getChunkSource().getGenerator() instanceof IrisChunkGenerator iris) || !iris.irisPackSelected()
                 || !(IrisPlatforms.getOrNull() instanceof ForgePlatform platform)
@@ -204,14 +233,14 @@ public final class ForgeDeferredWrites implements AutoCloseable {
     // neighbor in the mined block's already loaded chunk, never a speculative item use.
     public static CarpetCheck supportedCarpet(Level source, BlockPos support) {
         if (!(source instanceof ServerLevel level)) return null;
-        var writes = removalOwner(level, support);
+        var writes = activeOwner(level, support);
         if (writes == null || level.captureBlockSnapshots || level.restoringBlockSnapshots) return null;
         int x = support.getX() >> 4;
         int z = support.getZ() >> 4;
         var chunk = level.getChunkSource().getChunkNow(x, z);
         if (chunk == null) return null;
         return supportedCarpet(support, pos -> {
-            if (removalOwner(level, pos) != writes || level.captureBlockSnapshots || level.restoringBlockSnapshots
+            if (activeOwner(level, pos) != writes || level.captureBlockSnapshots || level.restoringBlockSnapshots
                     || !writes.world.isChunkLoaded(x, z)
                     || level.getChunkSource().getChunkNow(x, z) != chunk) return null;
             return chunk.getBlockState(pos);
@@ -232,7 +261,7 @@ public final class ForgeDeferredWrites implements AutoCloseable {
     // The Forge break event below precedes cancellation. Marker invalidation uses only the
     // actual removal result and never infers a break from the block present at tick end.
     public static void removalResult(ServerLevel level, BlockPos pos, boolean removed) {
-        var writes = removalOwner(level, pos);
+        var writes = activeOwner(level, pos);
         if (writes == null) return;
         // The player may break a block before the first deferred tick has bound its queues.
         MarkerBreaks.get(level).removalResult(writes.engine, pos, removed);
