@@ -281,6 +281,13 @@ public final class ForgeWorldHooksSmoke {
                     // A different plate can finish loading before the owner gets its next tick.
                     processor.requestTileConfig(PLAIN.getX() >> 4, 2, manager, TileDemand.PASSIVE);
                     runRead();
+                } else {
+                    int signX = VAULT_SIGN.getX() >> 4;
+                    require(!mantle.isChunkLoaded(signX, 2), "displaced sign was read alongside the spawner");
+                    processor.requestTileConfig(signX, 2, manager, TileDemand.PASSIVE);
+                    require(reads.size() == 1, "displaced sign could not retry immediately");
+                    runRead();
+                    require(mantle.isChunkLoaded(signX, 2), "retried sign plate stayed cold");
                 }
                 require(processor.tick(1).completed() == 1 && hall.ready(true, () -> {
                     throw new AssertionError("configured hall requested another read");
@@ -288,6 +295,11 @@ public final class ForgeWorldHooksSmoke {
                 mantle.trim(-1);
                 mantle.unloadTectonicPlate(Integer.MAX_VALUE);
                 require(!mantle.isChunkLoaded(cx, 2), "failed to evict hall");
+                if (!vault) {
+                    require(!mantle.isChunkLoaded(VAULT_SIGN.getX() >> 4, 2), "failed to evict sign");
+                    processor.requestTileConfig(VAULT_SIGN.getX() >> 4, 2, manager, TileDemand.PASSIVE);
+                    require(reads.isEmpty(), "completed sign read lost its cooldown");
+                }
                 for (int tick = 0; tick < 29; tick++) {
                     now += TimeUnit.MILLISECONDS.toNanos(500);
                     ForgeDeferredWrites.requestHallConfig(pos, id, id, data, processor, manager);
@@ -389,6 +401,16 @@ public final class ForgeWorldHooksSmoke {
             mantle.trim(-1);
             mantle.unloadTectonicPlate(Integer.MAX_VALUE);
             require(!mantle.isChunkLoaded(-33, 2), "fixture did not evict the plate");
+
+            // Explicit demand for another chunk of the same plate still serves the probe.
+            require(manager.warmTile(mantle, -34, 2, TileDemand.PASSIVE), "missing queued passive request");
+            manager.warm(mantle, -33, 2);
+            runRead();
+            require(mantle.isChunkLoaded(-33, 2), "same-plate replacement did not load");
+            mantle.trim(-1);
+            mantle.unloadTectonicPlate(Integer.MAX_VALUE);
+            require(!mantle.isChunkLoaded(-33, 2) && !manager.warmTile(mantle, -34, 2, TileDemand.PASSIVE),
+                    "same-plate replacement lost its passive cooldown");
 
             for (int tick = 0; tick < 1200; tick++) {
                 now += TimeUnit.MILLISECONDS.toNanos(50);

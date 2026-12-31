@@ -20,7 +20,11 @@ import java.util.function.LongSupplier;
 /** Sample Minecraft's own spawn state on the server thread. Iris maintenance may do disk I/O. */
 final class ForgeWorldManager implements EngineWorldManager {
     private static final long RETRY_NANOS = TimeUnit.SECONDS.toNanos(15);
-    private record Plate(int x, int z) {}
+    private record Plate(int x, int z) {
+        static Plate ofChunk(int x, int z) {
+            return new Plate(x >> 5, z >> 5);
+        }
+    }
     enum TileDemand { HALL, PASSIVE }
     private enum ReadKind { PREFETCH, PASSIVE, EXPLICIT }
     private record Warmup(Mantle<Matter> mantle, int x, int z, ReadKind kind) {}
@@ -84,7 +88,7 @@ final class ForgeWorldManager implements EngineWorldManager {
     }
 
     private boolean admit(LinkedHashMap<Plate, Long> history, int x, int z) {
-        var plate = new Plate(x >> 5, z >> 5);
+        var plate = Plate.ofChunk(x, z);
         long now = nanoTime.getAsLong();
         Long last = history.get(plate);
         if (last != null && now - last < RETRY_NANOS) return false;
@@ -110,6 +114,11 @@ final class ForgeWorldManager implements EngineWorldManager {
 
     private void submit(Warmup request) {
         if (queued != null) {
+            // A replacement serves a probe on the same plate. Otherwise the probe never ran.
+            if (queued.kind() == ReadKind.PASSIVE) {
+                var displaced = Plate.ofChunk(queued.x(), queued.z());
+                if (!displaced.equals(Plate.ofChunk(request.x(), request.z()))) passiveRequests.remove(displaced);
+            }
             queued = request;
             return;
         }
