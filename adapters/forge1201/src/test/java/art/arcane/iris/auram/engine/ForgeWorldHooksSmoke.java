@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.engine;
 
+import art.arcane.iris.auram.engine.DeferredChunkWriteProcessor.ChunkKey;
 import art.arcane.iris.auram.engine.DeferredChunkWriteProcessorSmoke.TestWorld;
 import art.arcane.iris.auram.halls.HallDemandFixture;
 import art.arcane.iris.generation.block.TileData;
@@ -12,10 +13,13 @@ import art.arcane.iris.integration.Identifier;
 import art.arcane.iris.pack.AtomicDirectoryPublisher;
 import art.arcane.iris.pack.loading.IrisData;
 import art.arcane.iris.spi.IrisServices;
+import art.arcane.iris.structure.object.FixtureTiles;
 import art.arcane.iris.structure.object.IrisObjectPlacement;
+import art.arcane.iris.structure.object.ObjectFixture;
 import art.arcane.iris.world.IrisWorld;
 import art.arcane.iris.world.loot.LootDraw;
 import art.arcane.iris.world.storage.matter.TileWrapper;
+import art.arcane.volmlib.nativelib.terrain.NativeBlockPoint;
 import art.arcane.volmlib.nativelib.terrain.NativeBlockState;
 import art.arcane.volmlib.util.collection.KMap;
 import art.arcane.volmlib.util.mantle.flag.MantleFlag;
@@ -38,19 +42,28 @@ import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
 import net.minecraft.world.level.block.state.properties.ChestType;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /** Mapped smoke main. Supply --forge for the two checks requiring patched Forge classes. */
 public final class ForgeWorldHooksSmoke {
+    private static final BlockPos SPAWNER = new BlockPos(65 * 16 + 1, -61, 37);
+    private static final BlockPos SIGN = SPAWNER.east();
+    private static final BlockPos PLAIN = SPAWNER.east(16);
+
     private ForgeWorldHooksSmoke() {}
 
     public static void main(String[] args) throws Exception {
@@ -74,6 +87,8 @@ public final class ForgeWorldHooksSmoke {
         try (var platform = ForgePlatform.bind(root.resolve("iris"), registries, Thread.currentThread())) {
             var input = PilotPack.install(platform.packsFolder().toPath(), -64, 384, 384);
             var live = new TestWorld(hallState("irisworldgen:vault"), hallState("irisworldgen:trial_spawner"));
+            live.blocks.put(point(SPAWNER), platform.registries().block("minecraft:spawner"));
+            live.blocks.put(point(SIGN), platform.registries().block("minecraft:oak_sign"));
             var world = IrisWorld.builder().platformIdentity(live.name()).platformWorld(live).name("minecraft_overworld")
                     .worldFolder(root.toFile()).seed(104729L).minHeight(-64).maxHeight(320).build();
             var data = IrisData.openRuntime(input.toFile());
@@ -97,6 +112,9 @@ public final class ForgeWorldHooksSmoke {
                     var pack = OverworldPack.install(root.resolve("test-pack"));
                     storeHall(engine, pack, -1, "vault");
                     storeHall(engine, pack, 0, "breeze");
+                    storePassive(engine, live, SPAWNER, ObjectFixture.of(null, "minecraft:skeleton", null, null));
+                    storePassive(engine, live, SIGN, ObjectFixture.of(null, null, null, List.of("Dungeon", "", "", "")));
+                    storePassive(engine, live, PLAIN, null);
                     loot(pack, platform);
                 } else {
                     require(!mantle.isChunkLoaded(-33, 2), "expected cold plate");
@@ -107,6 +125,7 @@ public final class ForgeWorldHooksSmoke {
                             && c.get(1, 3, 5, MatterUpdate.class).isUpdate()), "lost persisted update");
                     worker.checkHall(engine, live, -1, "irisworldgen:vault");
                     worker.checkHall(engine, live, 0, "irisworldgen:trial_spawner");
+                    worker.checkPassive(engine, live);
                 }
             } finally {
                 engine.close();
@@ -136,6 +155,31 @@ public final class ForgeWorldHooksSmoke {
         } finally {
             chunk.release();
         }
+    }
+
+    private static NativeBlockPoint point(BlockPos pos) {
+        return new NativeBlockPoint(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    private static void storePassive(IrisEngine engine, TestWorld live, BlockPos pos, ObjectFixture fixture) {
+        var chunk = engine.getMantle().getMantle().useChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        try {
+            chunk.flag(MantleFlag.REAL, true);
+            if (fixture != null) {
+                var tile = FixtureTiles.saved(live.blocks.get(point(pos)), fixture);
+                chunk.getOrCreate(0).<TileWrapper>slice(TileWrapper.class).set(pos.getX() & 15, 3, 5, new TileWrapper(tile));
+            }
+        } finally {
+            chunk.release();
+        }
+    }
+
+    private static CompoundTag promote(BlockEntity entity) {
+        var pending = new CompoundTag();
+        ForgeGeneratedEntity.stamp(pending, entity.getBlockPos(), entity.getBlockState());
+        entity.load(pending);
+        // Vanilla-first mapped tests have no Forge persistentData field. Keep its exact stamp alongside the entity.
+        return pending.getCompound("ForgeData");
     }
 
     // Hold submissions so a simulated collection can occur before the actual maintenance read.
@@ -204,6 +248,85 @@ public final class ForgeWorldHooksSmoke {
                     ForgeDeferredWrites.requestHallConfig(pos, id, id, data, processor, manager);
                 }
                 require(reads.isEmpty(), "stale pending hall bypassed backoff");
+            }
+        }
+
+        void checkPassive(IrisEngine engine, TestWorld live) throws Exception {
+            var manager = (ForgeWorldManager) engine.getWorldManager();
+            var mantle = engine.getMantle().getMantle();
+            var target = new ChunkKey(65, 2);
+            var player = new ChunkKey(66, 2);
+            require(manager.underPressure() && !mantle.isChunkLoaded(65, 2), "expected cold dungeon under pressure");
+            var spawner = new SpawnerBlockEntity(SPAWNER, Blocks.SPAWNER.defaultBlockState());
+            var sign = new SignBlockEntity(SIGN, Blocks.OAK_SIGN.defaultBlockState());
+            var plain = new SignBlockEntity(PLAIN, Blocks.OAK_SIGN.defaultBlockState());
+            var stamps = Map.of(SPAWNER, promote(spawner), SIGN, promote(sign), PLAIN, promote(plain));
+            require(ForgeGeneratedEntity.pendingPassiveTile(SIGN, sign, (pos, entity) -> stamps.get(pos)),
+                    "sign cannot request its own configuration");
+            var chest = new ChestBlockEntity(SIGN.above(), Blocks.CHEST.defaultBlockState());
+            var chestStamp = promote(chest);
+            require(!ForgeGeneratedEntity.pendingPassiveTile(chest.getBlockPos(), chest, (pos, entity) -> chestStamp),
+                    "storage bypassed its interaction gate");
+            var entities = new LinkedHashMap<BlockPos, BlockEntity>();
+            for (int i = 0; i < 16; i++) {
+                var pos = SPAWNER.above(i + 1);
+                entities.put(pos, new SpawnerBlockEntity(pos, spawner.getBlockState()));
+            }
+            entities.put(SPAWNER, spawner);
+            entities.put(SIGN, sign);
+            var interests = new ForgeChunkInterests();
+            var callbacks = new DeferredChunkWriteProcessor.Callbacks(tile -> {
+                var p = tile.position();
+                var pos = new BlockPos(p.x(), p.y(), p.z());
+                var entity = entities.get(pos);
+                require(new ForgeGeneratedEntity.Target(null, entity).pristine(), "non-pristine passive tile");
+                ForgeTileLootCallbacks.loadVanillaTile(entity, pos, ForgeGeneratedEntity.typeId(entity),
+                        ForgeTileLootCallbacks.compound(tile.tile().getProperties()));
+                stamps.get(pos).getCompound("irisworldgen:generated").putBoolean("tile", true);
+                return DeferredChunkWriteProcessor.ApplyResult.APPLIED;
+            }, custom -> { throw new AssertionError("custom"); }, loot -> { throw new AssertionError("loot"); }, live);
+            try (var processor = DeferredChunkWriteProcessor.open(engine, live, callbacks)) {
+                var unowned = new CompoundTag();
+                Runnable visit = () -> interests.checkTiles(target, processor, manager, entities,
+                        (pos, entity) -> stamps.getOrDefault(pos, unowned));
+                processor.setForcedChunks(List.of(target));
+                visit.run();
+                visit.run();
+                require(reads.isEmpty(), "forced ticket caused a passive read");
+                processor.setPlayers(List.of(player));
+                visit.run();
+                require(reads.isEmpty(), "unowned tiles triggered demand or probe exceeded budget");
+                visit.run();
+                require(!mantle.isChunkLoaded(65, 2), "owner loaded cold dungeon synchronously");
+                runRead();
+                require(processor.tick(1).completed() == 1, "dungeon tile demand lost priority");
+                require("minecraft:skeleton".equals(spawner.saveWithoutMetadata().getCompound("SpawnData")
+                        .getCompound("entity").getString("id")), "cold skeleton payload missing");
+                require("Dungeon".equals(sign.getFrontText().getMessage(0, false).getString()), "cold sign text missing");
+                processor.tick(9);
+                mantle.trim(-1);
+                mantle.unloadTectonicPlate(Integer.MAX_VALUE);
+                require(!mantle.isChunkLoaded(65, 2), "dungeon plate not evicted");
+                for (int tick = 0; tick < 1200; tick++) {
+                    now += TimeUnit.MILLISECONDS.toNanos(50);
+                    visit.run();
+                    interests.checkTiles(player, processor, manager, Map.of(PLAIN, plain), (pos, e) -> stamps.get(pos));
+                    interests.checkTiles(new ChunkKey(66, 1), processor, manager, Map.of(), (pos, e) -> unowned);
+                    processor.tick(1);
+                }
+                require(reads.isEmpty(), "settled tiles or empty hints churned after eviction");
+                processor.setPlayers(List.of());
+                processor.setPlayers(List.of(player));
+                require(processor.needsTileProbe(target), "stale settlement after player returned");
+                visit.run();
+                visit.run();
+                require(reads.isEmpty(), "completed tile receipts triggered a read after player returned");
+                var moved = stamps.get(PLAIN);
+                require(!ForgeGeneratedEntity.pendingPassiveTile(SIGN, sign, (pos, entity) -> moved),
+                        "stamp from a different position triggered demand");
+                moved.getCompound("irisworldgen:generated").putBoolean("loot", true);
+                require(!ForgeGeneratedEntity.pendingPassiveTile(PLAIN, plain, (pos, entity) -> moved),
+                        "spent loot receipt triggered demand");
             }
         }
 

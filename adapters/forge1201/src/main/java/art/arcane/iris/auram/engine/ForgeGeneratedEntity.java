@@ -23,6 +23,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+import java.util.function.BiFunction;
+
 import static art.arcane.iris.auram.engine.DeferredChunkWriteProcessor.ApplyResult.APPLIED;
 import static art.arcane.iris.auram.engine.DeferredChunkWriteProcessor.ApplyResult.DEFERRED;
 
@@ -94,8 +96,28 @@ public final class ForgeGeneratedEntity {
     }
 
     static boolean pendingHall(BlockPos pos, String block, String type, CompoundTag data) {
+        return isAuthorizedHallPair(block, type) && pendingTile(pos, block, data);
+    }
+
+    // Storage has its own interaction gate. Hall blocks require their matching key or a
+    // visible eligible player. Only vanilla tiles without these triggers use proximity.
+    static boolean pendingPassiveTile(BlockPos pos, BlockEntity entity,
+                                      BiFunction<BlockPos, BlockEntity, CompoundTag> liveData) {
+        var state = entity.getBlockState();
+        if (entity.isRemoved() || !pos.equals(entity.getBlockPos()) || ForgeBlock.isStorageChest(state)
+                || !entity.getType().isValid(state)) return false;
+        var block = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        var type = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType());
+        if (block == null || type == null || !"minecraft".equals(block.getNamespace())
+                || !"minecraft".equals(type.getNamespace())) return false;
+        var data = liveData.apply(pos, entity);
+        return data != null && pendingTile(pos, block.toString(), data);
+    }
+
+    private static boolean pendingTile(BlockPos pos, String block, CompoundTag data) {
+        if (!data.contains(KEY, Tag.TAG_COMPOUND)) return false;
         var receipt = data.getCompound(KEY);
-        return isAuthorizedHallPair(block, type) && block.equals(receipt.getString("block"))
+        return block.equals(receipt.getString("block"))
                 && receipt.contains("pos", Tag.TAG_LONG) && receipt.getLong("pos") == pos.asLong()
                 && !receipt.getBoolean(TILE) && !receipt.getBoolean(LOOT);
     }

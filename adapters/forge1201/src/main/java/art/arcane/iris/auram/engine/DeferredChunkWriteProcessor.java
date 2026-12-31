@@ -11,6 +11,7 @@ import art.arcane.iris.world.storage.matter.TileWrapper;
 import art.arcane.volmlib.nativelib.terrain.NativeBlockPoint;
 import art.arcane.volmlib.nativelib.terrain.NativeBlockState;
 import art.arcane.volmlib.nativelib.terrain.NativeWorld;
+import art.arcane.volmlib.util.mantle.flag.MantleFlag;
 import art.arcane.volmlib.util.mantle.runtime.Mantle;
 import art.arcane.volmlib.util.mantle.runtime.MantleChunk;
 import art.arcane.volmlib.util.matter.Matter;
@@ -37,6 +38,9 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
     private final LinkedHashMap<ChunkKey, DeferredMantlePass> queue = new LinkedHashMap<>();
     private final Set<ChunkKey> players = new LinkedHashSet<>();
     private final Set<ChunkKey> forced = new LinkedHashSet<>();
+    // A generated block can be stamped even when it had no authored tile payload.
+    // Remember completed tile passes only while the player window still contains them.
+    private final Set<ChunkKey> settledTiles = new LinkedHashSet<>();
     private ChunkKey requestedTile;
     private int refresh;
     private boolean ticking;
@@ -73,6 +77,7 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
             }
         }
         replace(players, areas, forced);
+        settledTiles.retainAll(areas);
     }
 
     public void setForcedChunks(Collection<ChunkKey> positions) {
@@ -115,14 +120,18 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
         offer(new ChunkKey(chunkX, chunkZ));
     }
 
+    boolean needsTileProbe(ChunkKey key) {
+        return players.contains(key) && !settledTiles.contains(key);
+    }
+
     // A cold request may take several ticks. Give the newly resident chunk one turn before
     // the rotating backlog, within the normal per-tick budget and all the usual write guards.
-    void requestHallConfig(int x, int z, ForgeWorldManager manager) {
+    void requestTileConfig(int x, int z, ForgeWorldManager manager) {
         requireOpen();
         var key = new ChunkKey(x, z);
         if (!available() || !IrisSettings.get().getWorld().isPostLoadBlockUpdates() || !ready(key)) return;
         offer(key);
-        if (!mantle.isChunkLoaded(x, z) && manager.warmHall(mantle, x, z)) requestedTile = key;
+        if (!mantle.isChunkLoaded(x, z) && manager.warmTile(mantle, x, z)) requestedTile = key;
     }
 
     private void offer(ChunkKey key) {
@@ -206,7 +215,12 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
         if (!ready(key)) return false;
         try (var pin = new Pin()) {
             if (!mantle.withLoadedChunk(key.x(), key.z(), pin)) return false;
-            return pass.run(pin.chunk);
+            boolean complete = pass.run(pin.chunk);
+            if (players.contains(key)) {
+                if (complete || pin.chunk.isFlagged(MantleFlag.TILE)) settledTiles.add(key);
+                else settledTiles.remove(key);
+            }
+            return complete;
         }
     }
 
@@ -302,6 +316,7 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
         closed = true;
         queue.clear();
         players.clear();
+        settledTiles.clear();
         forced.clear();
     }
 

@@ -151,14 +151,7 @@ public final class ForgeTileLootCallbacks {
                         : entity instanceof HallVaultEntity vault && vault.applyGeneratedConfig(payload);
                 if (!retained) return DeferredChunkWriteProcessor.ApplyResult.DEFERRED;
             } else {
-                // Never replace a mod's capabilities or the generated provenance.
-                payload.remove("ForgeData");
-                payload.remove("ForgeCaps");
-                payload.putString("id", expectedId);
-                payload.putInt("x", pos.getX());
-                payload.putInt("y", pos.getY());
-                payload.putInt("z", pos.getZ());
-                entity.load(payload);
+                loadVanillaTile(entity, pos, expectedId, payload);
             }
             entity.setChanged();
             level.sendBlockUpdated(pos, live, live, Block.UPDATE_CLIENTS);
@@ -166,6 +159,17 @@ public final class ForgeTileLootCallbacks {
         } catch (RuntimeException failure) {
             return DeferredChunkWriteProcessor.ApplyResult.DEFERRED;
         }
+    }
+
+    static void loadVanillaTile(BlockEntity entity, BlockPos pos, String expectedId, CompoundTag payload) {
+        // Never replace a mod's capabilities or the generated provenance.
+        payload.remove("ForgeData");
+        payload.remove("ForgeCaps");
+        payload.putString("id", expectedId);
+        payload.putInt("x", pos.getX());
+        payload.putInt("y", pos.getY());
+        payload.putInt("z", pos.getZ());
+        entity.load(payload);
     }
 
     public static DeferredChunkWriteProcessor.ApplyResult applyLoot(

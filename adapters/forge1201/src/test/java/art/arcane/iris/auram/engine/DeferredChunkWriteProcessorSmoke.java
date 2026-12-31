@@ -35,7 +35,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
@@ -313,6 +315,7 @@ public final class DeferredChunkWriteProcessorSmoke {
         final NativeBlockState chest;
         final NativeBlockState stone;
         final List<Integer> fluids = new ArrayList<>();
+        final Map<NativeBlockPoint, NativeBlockState> blocks = new HashMap<>();
         boolean active = true;
         boolean missing;
         boolean changed;
@@ -338,7 +341,7 @@ public final class DeferredChunkWriteProcessorSmoke {
         @Override public NativeBlockState getBlock(int x, int y, int z) {
             require(isChunkLoaded(x >> 4, z >> 4), "unloaded block");
             reads++;
-            return changed || x == 0 ? stone : chest;
+            return blocks.getOrDefault(new NativeBlockPoint(x, y, z), changed || x == 0 ? stone : chest);
         }
         @Override public boolean isStorage(NativeBlockState state) { return state.isStorage(); }
         @Override public boolean isStorageChest(NativeBlockState state) { return state.isStorageChest(); }

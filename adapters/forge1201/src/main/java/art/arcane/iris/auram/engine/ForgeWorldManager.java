@@ -29,7 +29,7 @@ final class ForgeWorldManager implements EngineWorldManager {
     private final HeapHeadroomMonitor heap;
     private final LongSupplier nanoTime;
     private final LinkedHashMap<Plate, Long> prefetches = new LinkedHashMap<>();
-    private final LinkedHashMap<Plate, Long> hallRequests = new LinkedHashMap<>();
+    private final LinkedHashMap<Plate, Long> tileRequests = new LinkedHashMap<>();
     private Warmup queued;
     private volatile boolean reading;
     private volatile int entities;
@@ -59,18 +59,22 @@ final class ForgeWorldManager implements EngineWorldManager {
         maintenance.scheduleWithFixedDelay(this::maintain, 2, 2, TimeUnit.SECONDS);
     }
 
+    boolean underPressure() {
+        return heap.pressure() > 0;
+    }
+
     // Player/forced hints and marker scans can revisit different chunks of one plate every tick.
     // Only the owner touches this history. Rejected hints never move the retry deadline.
     synchronized void prefetch(Mantle<Matter> expected, int x, int z) {
-        if (queued != null || reading || maintenance.isShutdown() || heap.pressure() > 0) return;
+        if (queued != null || reading || maintenance.isShutdown() || underPressure()) return;
         if (admit(prefetches, x, z)) submit(new Warmup(expected, x, z, true));
     }
 
-    // A visible spawner can ask every ten ticks. Cap retries even for a missing payload.
+    // Multiple live tiles can ask about one plate. Cap retries even for a missing payload.
     // A previous speculative attempt must not throttle the first real interaction.
-    synchronized boolean warmHall(Mantle<Matter> expected, int x, int z) {
+    synchronized boolean warmTile(Mantle<Matter> expected, int x, int z) {
         if (reading || maintenance.isShutdown() || queued != null && !queued.speculative()
-                || !admit(hallRequests, x, z)) return false;
+                || !admit(tileRequests, x, z)) return false;
         warm(expected, x, z);
         return true;
     }
@@ -119,7 +123,7 @@ final class ForgeWorldManager implements EngineWorldManager {
             EngineLifecycleTasks.run(engine, "auram_deferred_warm", () -> {
                 if (engine.getWorldManager() == this && EngineMaintenance.isAvailable(engine)
                         && engine.getMantle().getMantle() == expected && !expected.isChunkLoaded(x, z)
-                        && (!request.speculative() || heap.pressure() == 0)) {
+                        && (!request.speculative() || !underPressure())) {
                     ForgePlateWarmup.existing(expected, x, z);
                 }
             });

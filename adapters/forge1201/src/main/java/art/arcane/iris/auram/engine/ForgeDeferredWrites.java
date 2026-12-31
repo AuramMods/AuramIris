@@ -134,8 +134,14 @@ public final class ForgeDeferredWrites implements AutoCloseable {
         markerWorld.tick(markers, next);
         if (repeats != null && current(level)) repeats.tick(System.currentTimeMillis());
         if (!updates || !current(level) || processor == null) return;
-        if (next != null && !mantle.isChunkLoaded(next.x(), next.z()) && world.isChunkLoaded(next.x(), next.z())) {
-            manager.prefetch(mantle, next.x(), next.z());
+        if (next != null) {
+            boolean cold = !mantle.isChunkLoaded(next.x(), next.z()) && world.isChunkLoaded(next.x(), next.z());
+            if (cold && manager.underPressure() && processor.needsTileProbe(next)) {
+                interests.checkTiles(level, next, processor, manager);
+            } else {
+                interests.clearTileScan(next);
+                if (cold) manager.prefetch(mantle, next.x(), next.z());
+            }
         }
         // Each pass has its own resumable record and cavern probe limits.
         budget.begin();
@@ -208,7 +214,7 @@ public final class ForgeDeferredWrites implements AutoCloseable {
     static void requestHallConfig(BlockPos pos, String block, String type, CompoundTag data,
                                   DeferredChunkWriteProcessor processor, ForgeWorldManager manager) {
         if (ForgeGeneratedEntity.pendingHall(pos, block, type, data)) {
-            processor.requestHallConfig(pos.getX() >> 4, pos.getZ() >> 4, manager);
+            processor.requestTileConfig(pos.getX() >> 4, pos.getZ() >> 4, manager);
         }
     }
 

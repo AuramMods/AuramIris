@@ -96,6 +96,10 @@ final class ForgeBlock implements NativeBlockState {
 
     @Override
     public boolean isStorageChest() {
+        return isStorageChest(state);
+    }
+
+    static boolean isStorageChest(BlockState state) {
         return state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST) || state.is(Blocks.BARREL)
                 || state.getBlock() instanceof ShulkerBoxBlock || state.is(Blocks.HOPPER)
                 || state.is(Blocks.DROPPER) || state.is(Blocks.DISPENSER);
