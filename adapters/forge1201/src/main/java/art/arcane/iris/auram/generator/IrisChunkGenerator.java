@@ -312,6 +312,10 @@ public final class IrisChunkGenerator extends NoiseBasedChunkGenerator
         if (irisPackSelected()) spawnTables = packBiomes.spawnTables();
     }
 
+    void currents(int chunkX, int chunkZ, AuramEngine.CurrentSink sink) {
+        terrain.currents(chunkX, chunkZ, sink);
+    }
+
     public String dimensionLabel() {
         queries.readLock().lock();
         try {

@@ -2,9 +2,11 @@ package art.arcane.iris.auram.engine;
 
 import art.arcane.iris.generation.bake.ChunkBakeCache;
 import art.arcane.iris.generation.context.GenerationStoppedException;
+import art.arcane.iris.generation.context.IrisContext;
 import art.arcane.iris.generation.mantle.AuramCaveMask;
 import art.arcane.iris.generation.runtime.EngineMode;
 import art.arcane.iris.generation.runtime.EngineTarget;
+import art.arcane.iris.generation.runtime.GenerationSessionException;
 import art.arcane.iris.generation.runtime.IrisEngine;
 import art.arcane.iris.generation.terrain.InferredType;
 import art.arcane.iris.generation.terrain.IrisDimension;
@@ -301,6 +303,57 @@ public final class AuramEngine implements AutoCloseable {
             return PackBiomePolicy.sample(engine, quartX, quartY, quartZ, nativeWinner, resolve);
         } finally {
             lifecycle.readLock().unlock();
+        }
+    }
+
+    @FunctionalInterface
+    public interface CurrentSink {
+        void column(int lx, int lz, double dx, double dz, int bottomY, int topY);
+    }
+
+    /** Sample only the authored water interval. Never load a chunk or inspect live blocks on the flow worker. */
+    public void currents(int chunkX, int chunkZ, CurrentSink sink) {
+        lifecycle.readLock().lock();
+        try {
+            if (pilot || !available() || engine.getComplex().isPlatformMainThread()) return;
+            try (var history = engine.openGenerationHistoryCoordinateScope(chunkX << 4, chunkZ << 4);
+                 var lease = engine.acquireGenerationLease("auram_currents");
+                 var context = IrisContext.open(engine, lease.sessionId(), null)) {
+                var complex = engine.getComplex();
+                if (complex.getTerrainTransform() != null || complex.getLand() != null || engine.getDimensionStackContext() != null) return;
+                ChunkBakeCache.enterSparse();
+                try {
+                    sampleCurrents(chunkX, chunkZ, sink);
+                } finally {
+                    ChunkBakeCache.exitSparse();
+                }
+            } catch (GenerationSessionException | IOException failure) {
+                throw new IllegalStateException("Could not read Iris currents for chunk " + chunkX + "," + chunkZ, failure);
+            }
+        } finally {
+            lifecycle.readLock().unlock();
+        }
+    }
+
+    private void sampleCurrents(int chunkX, int chunkZ, CurrentSink sink) {
+        var complex = engine.getComplex();
+        var raster = complex.getHydrologyRuntime().raster(chunkX, chunkZ);
+        if (raster.empty()) return;
+        for (int lz = 0; lz < 16; lz++) {
+            for (int lx = 0; lx < 16; lx++) {
+                double dx = raster.downstreamX(lx, lz);
+                double dz = raster.downstreamZ(lx, lz);
+                if (dx == 0 && dz == 0) continue;
+                int x = (chunkX << 4) + lx;
+                int z = (chunkZ << 4) + lz;
+                // Generation-history seams may have raised the bed, dried it or changed the fluid.
+                if (!complex.getWaterRoleStream().get(x, z).flowing() || !complex.resolveWaterFluid(x, z).isWater()) continue;
+                int bed = (int) Math.round(complex.getHeightStream().getDouble(x, z));
+                int head = (int) Math.round(complex.getWaterHeadStream().getDouble(x, z));
+                if (head > bed && bed < height - 1 && head >= 0) {
+                    sink.column(lx, lz, dx, dz, worldY(bed + 1), worldY(head));
+                }
+            }
         }
     }
 

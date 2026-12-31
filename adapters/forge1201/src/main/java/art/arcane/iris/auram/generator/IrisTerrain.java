@@ -145,6 +145,16 @@ final class IrisTerrain implements AutoCloseable {
         }
     }
 
+    void currents(int chunkX, int chunkZ, AuramEngine.CurrentSink sink) {
+        queries.lock();
+        try {
+            AuramEngine active = engine;
+            if (active != null) active.currents(chunkX, chunkZ, sink);
+        } finally {
+            queries.unlock();
+        }
+    }
+
     // Command reads run on the server thread, like bind and close. Never start a decoded preset.
     String dimensionLabel() {
         return engine == null ? null : engine.dimensionLabel();

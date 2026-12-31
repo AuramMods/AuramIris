@@ -1,10 +1,10 @@
-# AuramIris 5.3.1 for Forge 1.20.1
+# AuramIris 5.3.2 for Forge 1.20.1
 
 **Normal remains the default.** Choose **Auram Iris** for a new world using the adapted IrisDimensions Overworld 4024 pack.
 
 **Try Studio** — As the owner of a private single-player Normal or Iris world, run `/iris studio` in the Overworld. Click **[Open Iris Studio]** and choose **Pair** in the browser on this computer. Keep the world open and the one-time link private.
 
-Use Minecraft Java 1.20.1, Forge 47.4.10 and Java 17. Install `AuramIris-5.3.1.jar` and `AuramTerrain-1.0.6.jar` together in `mods/` on client and server. Replace older copies and keep the rest of Auram. Studio requires an Iris JAR with browser assets.
+Use Minecraft Java 1.20.1, Forge 47.4.10 and Java 17. Install `AuramIris-5.3.2.jar` and `AuramTerrain-1.0.6.jar` together in `mods/` on client and server. Replace older copies and keep the rest of Auram. Studio requires an Iris JAR with browser assets.
 
 ## Start a new world
 
@@ -75,6 +75,12 @@ The following observations come from earlier 5.3.0 candidates tested with Auram.
 - **Structures** — A dedicated server located an airship village, an Ancient City and a stronghold from YUNG’s Better Strongholds. All three retained their recorded pieces after restart. The stronghold contained all 12 inward-facing End portal frames, with no eyes installed. Player access, activation and travel remain untested.
 - **Witchery Dream** listed 147 possible biomes on both Iris starts. Normal listed 417 on creation and 148 on restart. Only Normal included `terramity:scorched_caves` after restart. The effect on play is unknown.
 - **Exploration** can be slow. Distant chunks took minutes to generate in one test and Streams Reflowing reported water-check timeouts.
+
+## Optional StreamsReflowing currents
+
+With StreamsReflowing 2.17.5 installed, Iris contributes a current layer for water in authored Overworld channels, cascades and waterfalls. Direction follows the downstream reach even on level stretches. Iris leaves ponds, banks, other fluids and legacy pilot worlds alone. Existing StreamsReflowing currents take priority at overlaps.
+
+For currents with Iris owning terrain, set `generateStreams=false`, `generateLakes=false`, `vanillaWaterFlow=true` and `flowVanillaRivers=true` in StreamsReflowing. The last two options keep its flow calculation and client updates active. The bridge does not change these settings, place blocks or load chunks. Other StreamsReflowing versions skip the bridge because the layer layout is version-specific.
 
 ## Legacy pilot saves only
 

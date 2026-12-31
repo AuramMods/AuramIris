@@ -32,6 +32,7 @@ public final class AuramGenerators {
                 DeferredRegister.create(Registries.CHUNK_GENERATOR, "irisworldgen");
         generators.register("iris", () -> IrisChunkGenerator.IRIS_CODEC);
         generators.register(modBus);
+        modBus.addListener(StreamsReflowing::setup);
 
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, AuramGenerators::prepareOverworld);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, AuramGenerators::load);

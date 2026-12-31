@@ -103,6 +103,25 @@ public class ChunkWaterRasterTest {
     }
 
     @Test
+    public void currentFollowsFlatReachAcrossChunkEdgesAndSkipsStandingWater() {
+        HydrologyTier tier = tier("river", 5f, 0.5f, 8, IrisBankStyle.SMOOTH);
+        Scene scene = new Scene(settings(new IrisHydrology()), (x, z) -> 90)
+                .reach(line(11L, tier, 0L, 8f, 88f, 8f, -40f, (x, z) -> 87));
+        for (int z = -20; z <= 40; z++) {
+            ChunkWaterRaster raster = scene.at(8, z);
+            assertEquals(0D, raster.downstreamX(8, z & 15), 0D);
+            assertEquals(-1D, raster.downstreamZ(8, z & 15), 0D);
+            assertEquals(0D, raster.downstreamZ(0, z & 15), 0D);
+        }
+        Scene lake = new Scene(settings(new IrisHydrology()), (x, z) -> 70)
+                .lake(pond(8L, PondKind.LAKE, 80, circle(8, 8, 100, 1), 8, 8, 0));
+        for (ChunkWaterRaster quiet : List.of(lake.raster(0, 0), ChunkWaterRaster.EMPTY, ChunkWaterRaster.PROVISIONAL)) {
+            assertEquals(0D, quiet.downstreamX(8, 8), 0D);
+            assertEquals(0D, quiet.downstreamZ(8, 8), 0D);
+        }
+    }
+
+    @Test
     public void channelBedBelowWaterHead() {
         IntBinaryOperator natural = (x, z) -> x >= 40 && x < 50 ? 82 : 90 + (int) Math.round(2D * Math.sin(x / 9D));
         HydrologyTier river = tier("river", 5f, 0.5f, 8, IrisBankStyle.SMOOTH);
@@ -690,12 +709,14 @@ public class ChunkWaterRasterTest {
                     assertEquals("lake water at " + x + "," + z, WaterRole.POND, scene.role(x, z));
                     assertEquals(68, scene.head(x, z));
                     assertEquals(lake.id(), scene.feature(x, z));
+                    assertEquals(0D, scene.at(x, z).downstreamX(x & 15, z & 15), 0D);
                     assertNull(scene.tier(x, z));
                 } else if (Math.abs(z - 24) <= 2) {
                     channelColumns++;
                     assertEquals("channel water at " + x + "," + z, WaterRole.CHANNEL, scene.role(x, z));
                     assertEquals(70, scene.head(x, z));
                     assertEquals(channel.id(), scene.feature(x, z));
+                    assertEquals(1D, scene.at(x, z).downstreamX(x & 15, z & 15), 0D);
                 }
             }
         }

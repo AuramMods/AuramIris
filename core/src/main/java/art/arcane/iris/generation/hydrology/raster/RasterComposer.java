@@ -50,6 +50,8 @@ final class RasterComposer {
     private final long[] feature = new long[CELLS];
     private final HydrologyTier[] tier = new HydrologyTier[CELLS];
     private final Reach[] reaches = new Reach[CELLS];
+    // One-based so that a column flooded from outside the halo never borrows segment zero.
+    private int[] segments;
     private final Pond[] standing = new Pond[CELLS];
     private final String[] fluid = new String[CELLS];
     private final int[] pond = new int[CELLS];
@@ -164,6 +166,8 @@ final class RasterComposer {
         feature[cell] = reach.id();
         tier[cell] = reach.tier();
         reaches[cell] = reach;
+        if (segments == null) segments = new int[CELLS];
+        segments[cell] = hit.segment + 1;
         fluid[cell] = fluid(role[cell], reach);
         RoughFalls.Spot fall = contourBanks.fall(hit, cursor.waters);
         if (fall != null) {
@@ -487,6 +491,7 @@ final class RasterComposer {
         head[cell] = head[from];
         terrain[cell] = Math.min(terrain[cell], head[from] - 1);
         reaches[cell] = reaches[from];
+        if (segments != null) segments[cell] = segments[from];
         standing[cell] = standing[from];
         fluid[cell] = fluid[from];
         pond[cell] = pond[from];
@@ -504,6 +509,7 @@ final class RasterComposer {
         head[cell] = water.level();
         terrain[cell] = Math.min(terrain[cell], water.level() - 1);
         reaches[cell] = water.reach();
+        if (segments != null) segments[cell] = 0;
         standing[cell] = water.pond();
         role[cell] = water.role();
         feature[cell] = water.feature();
@@ -826,6 +832,7 @@ final class RasterComposer {
         int[] terrainOut = new int[columns];
         int[] headOut = new int[columns];
         byte[] roleOut = new byte[columns];
+        byte[] downstream = null;
         ChunkWaterRaster.Palette<HydrologyTier> tierOut = new ChunkWaterRaster.Palette<>(new HydrologyTier[columns]);
         ChunkWaterRaster.LongPalette featureOut = new ChunkWaterRaster.LongPalette();
         ChunkWaterRaster.Palette<String> fluidOut = new ChunkWaterRaster.Palette<>(new String[columns]);
@@ -838,6 +845,10 @@ final class RasterComposer {
                 terrainOut[index] = terrain[cell];
                 headOut[index] = head[cell];
                 roleOut[index] = (byte) role[cell].ordinal();
+                if (role[cell].flowing() && segments != null && segments[cell] != 0) {
+                    if (downstream == null) downstream = new byte[2 * columns];
+                    tangent(reaches[cell], segments[cell] - 1, downstream, index);
+                }
                 tierOut.set(index, tier[cell]);
                 featureOut.set(index, feature[cell]);
                 fluidOut.set(index, fluid[cell]);
@@ -848,7 +859,20 @@ final class RasterComposer {
             }
         }
         return new ChunkWaterRaster(terrainOut, headOut, roleOut, tierOut, featureOut, fluidOut, settings.deformation().caveMask(), shoreOut,
-                shapedOut, rockColumns(), valleyRoofs());
+                shapedOut, rockColumns(), valleyRoofs(), downstream);
+    }
+
+    // Use the ordered centreline even where the water surface is level. Smooth over adjacent samples.
+    private static void tangent(Reach reach, int segment, byte[] downstream, int index) {
+        int from = Math.max(0, segment - 1);
+        int to = Math.min(reach.xs().length - 1, segment + 2);
+        double dx = reach.xs()[to] - reach.xs()[from];
+        double dz = reach.zs()[to] - reach.zs()[from];
+        double length = Math.sqrt(dx * dx + dz * dz);
+        if (length > 0D) {
+            downstream[index * 2] = (byte) Math.round(127D * dx / length);
+            downstream[index * 2 + 1] = (byte) Math.round(127D * dz / length);
+        }
     }
 
     private byte[] valleyRoofs() {
