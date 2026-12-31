@@ -85,6 +85,14 @@ public final class ForgeBiomeExport {
                 writeTag(root, BiomeProjection.tagId(tag.getKey()), tag.getValue());
             }
             var rows = projection.entries();
+            var names = new JsonObject();
+            for (var row : rows) {
+                var biome = data.getBiomeLoader().load(row.sourceBiomeKey());
+                // FTB Chunks keeps path separators in its translation keys.
+                names.addProperty("biome." + row.physicalKey().replace(':', '.'), biome.getName());
+            }
+            write(root.resolve("assets/iris/lang/en_us.json"), JSON.toJson(names));
+
             var roster = new JsonObject();
             roster.addProperty("schema", 1);
             roster.addProperty("minecraft_version", version.getVersion());

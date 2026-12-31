@@ -9,7 +9,7 @@ and license paths in `META-INF/auramiris/NOTICE.txt`.
 
 ## Release pairing
 
-This companion is for **AuramIris 5.3.0** on Minecraft 1.20.1 and Forge
+This companion is for **AuramIris 5.3.1** on Minecraft 1.20.1 and Forge
 47.4.10. Pair it with **AuramTerrain 1.0.6**. AuramTerrain remains a separate
 mod and has its own source companion. Record its exact binary and source
 revision beside the pair. Keep earlier companions with their original binaries.
@@ -60,7 +60,7 @@ Set the shared Forge arguments for both checkout and extracted builds.
 set -euo pipefail
 export JAVA_HOME="$JDK21" ORG_GRADLE_PROJECT_useLocalVolmLib=false
 forge_args=(--offline --no-daemon --max-workers=1 --no-parallel --no-watch-fs
-  -PirisVersion=5.3.0 "-PstudioWebBuild=$STUDIO_WEB"
+  -PirisVersion=5.3.1 "-PstudioWebBuild=$STUDIO_WEB"
   "-PoverworldZip=$OVERWORLD" "-PvanillaJar=$VANILLA")
 ```
 
@@ -77,8 +77,8 @@ studio_rev=8c2953629c908931c32347d971ad276f077238c3
   ./gradlew "${forge_args[@]}" clean
   ./gradlew "${forge_args[@]}" build engineSmoke17
 )
-mod="$adapter/build/libs/AuramIris-5.3.0.jar"
-src="$adapter/build/libs/AuramIris-5.3.0-$rev-sources.zip"
+mod="$adapter/build/libs/AuramIris-5.3.1.jar"
+src="$adapter/build/libs/AuramIris-5.3.1-$rev-sources.zip"
 GIT_NO_LAZY_FETCH=1 python3 -B "$adapter/tools/package_sources.py" "$rev" "$src" \
   --offline "$DEPS" \
   --studio-archive "$STUDIO_TAR" \
@@ -190,7 +190,7 @@ JDK 25 for the Iris root archive task.
 
 For an offline replay, start with the pinned tar and populated tool caches.
 Use the locked Pub packages and the local client and Forge jars. Export the
-1.20.1 registry data and generate `iris.zip` for 5.3.0, world data version
+1.20.1 registry data and generate `iris.zip` for 5.3.1, world data version
 3465, **before** generating the media indexes and compiling the browser.
 The web packager uses the archive for the importer, applies the three patches
 in order and verifies `files.json`. Pass the resulting `studio-build` directory
@@ -221,7 +221,7 @@ the original archive bytes.
 The offline baker uses Python 3.12, Java 17, the Forge 47.4.10 compile
 classpath and AuramIris-5.2.2.jar with SHA-256
 `03b4a74ba5d946755b2f4b787871a904dadc2bc628a5c06a038e07c51651ec55`. Keep
-that earlier jar and its matching sources with the rebuild inputs. Use 5.3.0
+that earlier jar and its matching sources with the rebuild inputs. Use 5.3.1
 for current runtime testing. Compare the generated atlas, dedication, manifest
 and statistics against the Git export. If gzip differs, compare the
 uncompressed SHA-256 in the baker guide.

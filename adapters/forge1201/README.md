@@ -1,10 +1,10 @@
-# AuramIris 5.3.0 for Forge 1.20.1
+# AuramIris 5.3.1 for Forge 1.20.1
 
 **Normal remains the default.** Choose **Auram Iris** for a new world using the adapted IrisDimensions Overworld 4024 pack.
 
 **Try Studio** — As the owner of a private single-player Normal or Iris world, run `/iris studio` in the Overworld. Click **[Open Iris Studio]** and choose **Pair** in the browser on this computer. Keep the world open and the one-time link private.
 
-Use Minecraft Java 1.20.1, Forge 47.4.10 and Java 17. Install `AuramIris-5.3.0.jar` and `AuramTerrain-1.0.6.jar` together in `mods/` on client and server. Replace older copies and keep the rest of Auram. Studio requires an Iris JAR with browser assets.
+Use Minecraft Java 1.20.1, Forge 47.4.10 and Java 17. Install `AuramIris-5.3.1.jar` and `AuramTerrain-1.0.6.jar` together in `mods/` on client and server. Replace older copies and keep the rest of Auram. Studio requires an Iris JAR with browser assets.
 
 ## Start a new world
 

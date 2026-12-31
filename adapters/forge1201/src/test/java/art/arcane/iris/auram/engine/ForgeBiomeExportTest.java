@@ -4,6 +4,7 @@ import art.arcane.iris.pack.datapack.DataVersion;
 import art.arcane.iris.pack.loading.IrisData;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.resources.RegistryOps;
@@ -61,6 +62,8 @@ public final class ForgeBiomeExportTest {
     // Independently re-open the pack and use the actuator's key function. Missing and surplus roster rows both fail.
     private static void checkSource(Path root, Path pack, String fingerprint, Map<String, JsonObject> loaded)
             throws IOException {
+        var names = read(root.resolve("assets/iris/lang/en_us.json"));
+        require(names.size() == loaded.size(), "Biome translation count differs from roster");
         var ops = RegistryOps.create(JsonOps.INSTANCE, VanillaRegistries.createLookup());
         var data = IrisData.openRuntime(pack.toRealPath().toFile());
         try {
@@ -78,6 +81,10 @@ public final class ForgeBiomeExportTest {
                             && row.get("custom_id").getAsString().equals(custom.getId())
                             && row.get("logical_key").getAsString().equals("overworld:" + custom.getId()),
                             "Wrong source binding for " + key);
+                    var id = ResourceLocation.tryParse(key);
+                    String translation = "biome." + id.getNamespace() + "." + id.getPath();
+                    require(new JsonPrimitive(biome.getName()).equals(names.get(translation)),
+                            "Missing or incorrect biome name for " + translation + ", expected " + biome.getName());
                     var json = read(root.resolve(row.get("resource").getAsString()));
                     var expected = JsonParser.parseString(custom.generateJson(DataVersion.V1_20_1.get(), data.getContentGate()));
                     require(json.equals(expected), "Definition differs from loaded pack for " + key);
