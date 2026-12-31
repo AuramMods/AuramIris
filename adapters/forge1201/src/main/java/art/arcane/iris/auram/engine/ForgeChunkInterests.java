@@ -115,7 +115,7 @@ final class ForgeChunkInterests {
                 var pos = entry.getKey();
                 if (pos.getX() >> 4 != key.x() || pos.getZ() >> 4 != key.z()) continue;
                 if (ForgeGeneratedEntity.pendingPassiveTile(pos, entry.getValue(), liveData)) {
-                    processor.requestTileConfig(key.x(), key.z(), manager);
+                    processor.requestTileConfig(key.x(), key.z(), manager, ForgeWorldManager.TileDemand.PASSIVE);
                     return;
                 }
             }

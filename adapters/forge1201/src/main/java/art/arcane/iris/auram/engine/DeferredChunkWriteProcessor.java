@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.engine;
 
+import art.arcane.iris.auram.engine.ForgeWorldManager.TileDemand;
 import art.arcane.iris.configuration.IrisSettings;
 import art.arcane.iris.generation.block.TileData;
 import art.arcane.iris.generation.mantle.CustomBlockOwnership;
@@ -19,6 +20,7 @@ import art.arcane.volmlib.util.matter.MatterCavern;
 import art.arcane.volmlib.util.matter.MatterUpdate;
 
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Objects;
@@ -41,7 +43,7 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
     // A generated block can be stamped even when it had no authored tile payload.
     // Remember completed tile passes only while the player window still contains them.
     private final Set<ChunkKey> settledTiles = new LinkedHashSet<>();
-    private ChunkKey requestedTile;
+    private final EnumMap<TileDemand, ChunkKey> requestedTiles = new EnumMap<>(TileDemand.class);
     private int refresh;
     private boolean ticking;
     private boolean closed;
@@ -126,12 +128,14 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
 
     // A cold request may take several ticks. Give the newly resident chunk one turn before
     // the rotating backlog, within the normal per-tick budget and all the usual write guards.
-    void requestTileConfig(int x, int z, ForgeWorldManager manager) {
+    void requestTileConfig(int x, int z, ForgeWorldManager manager, TileDemand demand) {
         requireOpen();
         var key = new ChunkKey(x, z);
         if (!available() || !IrisSettings.get().getWorld().isPostLoadBlockUpdates() || !ready(key)) return;
         offer(key);
-        if (!mantle.isChunkLoaded(x, z) && manager.warmTile(mantle, x, z)) requestedTile = key;
+        if (!mantle.isChunkLoaded(x, z) && manager.warmTile(mantle, x, z, demand)) {
+            requestedTiles.put(demand, key);
+        }
     }
 
     private void offer(ChunkKey key) {
@@ -170,12 +174,9 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
         try {
             // Snapshot only the bounded prefix. Reentrant player changes may remove or append keys.
             var keys = queue.keySet().stream();
-            var request = requestedTile;
-            if (request != null && !queue.containsKey(request)) requestedTile = null;
-            else if (request != null && mantle.isChunkLoaded(request.x(), request.z())) {
-                requestedTile = null;
-                keys = Stream.concat(Stream.of(request), keys.filter(key -> !key.equals(request)));
-            }
+            var hall = takeResident(TileDemand.HALL);
+            var request = hall != null ? hall : takeResident(TileDemand.PASSIVE);
+            if (request != null) keys = Stream.concat(Stream.of(request), keys.filter(key -> !key.equals(request)));
             var batch = keys.limit(budget).toList();
             for (var key : batch) {
                 if (!available()) break;
@@ -200,6 +201,15 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
             ticking = false;
         }
         return new TickReport(inspected, completed, queue.size(), failures, !available());
+    }
+
+    // A passive probe can arrive between a completed Hall read and this owner tick.
+    private ChunkKey takeResident(TileDemand demand) {
+        var key = requestedTiles.get(demand);
+        if (key == null) return null;
+        if (!queue.containsKey(key)) requestedTiles.remove(demand);
+        else if (mantle.isChunkLoaded(key.x(), key.z())) return requestedTiles.remove(demand);
+        return null;
     }
 
     private boolean ready(ChunkKey key) {
@@ -317,6 +327,7 @@ public final class DeferredChunkWriteProcessor implements AutoCloseable {
         queue.clear();
         players.clear();
         settledTiles.clear();
+        requestedTiles.clear();
         forced.clear();
     }
 

@@ -2,6 +2,7 @@ package art.arcane.iris.auram.engine;
 
 import art.arcane.iris.auram.engine.DeferredChunkWriteProcessor.ChunkKey;
 import art.arcane.iris.auram.engine.DeferredChunkWriteProcessorSmoke.TestWorld;
+import art.arcane.iris.auram.engine.ForgeWorldManager.TileDemand;
 import art.arcane.iris.auram.halls.HallDemandFixture;
 import art.arcane.iris.generation.block.TileData;
 import art.arcane.iris.generation.memory.HeapHeadroomMonitor;
@@ -63,6 +64,7 @@ public final class ForgeWorldHooksSmoke {
     private static final BlockPos SPAWNER = new BlockPos(65 * 16 + 1, -61, 37);
     private static final BlockPos SIGN = SPAWNER.east();
     private static final BlockPos PLAIN = SPAWNER.east(16);
+    private static final BlockPos VAULT_SIGN = new BlockPos(-65, -61, 37);
 
     private ForgeWorldHooksSmoke() {}
 
@@ -115,6 +117,7 @@ public final class ForgeWorldHooksSmoke {
                     storePassive(engine, live, SPAWNER, ObjectFixture.of(null, "minecraft:skeleton", null, null));
                     storePassive(engine, live, SIGN, ObjectFixture.of(null, null, null, List.of("Dungeon", "", "", "")));
                     storePassive(engine, live, PLAIN, null);
+                    storePassive(engine, live, VAULT_SIGN, null);
                     loot(pack, platform);
                 } else {
                     require(!mantle.isChunkLoaded(-33, 2), "expected cold plate");
@@ -196,6 +199,33 @@ public final class ForgeWorldHooksSmoke {
             schedule(reads.remove(), 0, TimeUnit.SECONDS).get(30, TimeUnit.SECONDS);
         }
 
+        // The sign has a stamp but no payload. Its plate also holds a vault outside this player window.
+        void checkVaultCooldown(IrisEngine engine, DeferredChunkWriteProcessor processor) throws Exception {
+            var manager = (ForgeWorldManager) engine.getWorldManager();
+            var mantle = engine.getMantle().getMantle();
+            var sign = new SignBlockEntity(VAULT_SIGN, Blocks.OAK_SIGN.defaultBlockState());
+            var stamp = promote(sign);
+            var key = new ChunkKey(VAULT_SIGN.getX() >> 4, VAULT_SIGN.getZ() >> 4);
+            var interests = new ForgeChunkInterests();
+            Runnable visit = () -> interests.checkTiles(key, processor, manager, Map.of(VAULT_SIGN, sign),
+                    (pos, entity) -> stamp);
+            processor.setPlayers(List.of(key));
+            visit.run();
+            runRead();
+            require(mantle.isChunkLoaded(-1, 2) && processor.tick(1).completed() == 1, "sign did not load vault plate");
+            processor.setPlayers(List.of());
+            mantle.trim(-1);
+            mantle.unloadTectonicPlate(Integer.MAX_VALUE);
+            require(!mantle.isChunkLoaded(-1, 2) && manager.underPressure(), "expected a cold vault under pressure");
+            processor.setPlayers(List.of(key));
+            for (int tick = 0; tick < 160; tick++) {
+                now += TimeUnit.MILLISECONDS.toNanos(50);
+                visit.run();
+            }
+            require(reads.isEmpty(), "passive probe bypassed its own cooldown");
+            processor.setPlayers(List.of());
+        }
+
         void checkHall(IrisEngine engine, TestWorld live, int x, String id) throws Exception {
             var manager = (ForgeWorldManager) engine.getWorldManager();
             var mantle = engine.getMantle().getMantle();
@@ -230,13 +260,28 @@ public final class ForgeWorldHooksSmoke {
 
                 Runnable request = () -> ForgeDeferredWrites.requestHallConfig(pos, id, id, data, processor, manager);
                 require(!hall.ready(false, request) && reads.isEmpty(), "wrong key or absent player triggered demand");
+                boolean vault = id.equals("irisworldgen:vault");
+                if (vault) {
+                    checkVaultCooldown(engine, processor);
+                } else {
+                    // The sign's cooldown expired. A trial spawner must take this queued probe's slot.
+                    processor.requestTileConfig(VAULT_SIGN.getX() >> 4, 2, manager, TileDemand.PASSIVE);
+                    require(reads.size() == 1, "passive sign did not recover after cooldown");
+                }
                 processor.enqueue(99, 99);
                 for (int tick = 0; tick < 20; tick++) {
                     manager.prefetch(mantle, cx, 2);
                     require(!hall.ready(true, request), "hall activated before its configuration arrived");
+                    if (tick == 0) require(reads.size() == 1, "passive probe blocked first Hall request");
                 }
                 require(!mantle.isChunkLoaded(cx, 2), "synchronous hall read");
                 runRead();
+                require(mantle.isChunkLoaded(cx, 2), "queued passive probe displaced a Hall request");
+                if (vault) {
+                    // A different plate can finish loading before the owner gets its next tick.
+                    processor.requestTileConfig(PLAIN.getX() >> 4, 2, manager, TileDemand.PASSIVE);
+                    runRead();
+                }
                 require(processor.tick(1).completed() == 1 && hall.ready(true, () -> {
                     throw new AssertionError("configured hall requested another read");
                 }), "cold hall did not receive its configuration ahead of background hints");

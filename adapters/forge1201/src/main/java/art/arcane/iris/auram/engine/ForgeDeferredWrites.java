@@ -214,7 +214,7 @@ public final class ForgeDeferredWrites implements AutoCloseable {
     static void requestHallConfig(BlockPos pos, String block, String type, CompoundTag data,
                                   DeferredChunkWriteProcessor processor, ForgeWorldManager manager) {
         if (ForgeGeneratedEntity.pendingHall(pos, block, type, data)) {
-            processor.requestTileConfig(pos.getX() >> 4, pos.getZ() >> 4, manager);
+            processor.requestTileConfig(pos.getX() >> 4, pos.getZ() >> 4, manager, ForgeWorldManager.TileDemand.HALL);
         }
     }
 

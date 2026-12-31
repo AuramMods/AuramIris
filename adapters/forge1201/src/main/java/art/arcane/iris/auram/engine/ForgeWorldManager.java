@@ -21,7 +21,9 @@ import java.util.function.LongSupplier;
 final class ForgeWorldManager implements EngineWorldManager {
     private static final long RETRY_NANOS = TimeUnit.SECONDS.toNanos(15);
     private record Plate(int x, int z) {}
-    private record Warmup(Mantle<Matter> mantle, int x, int z, boolean speculative) {}
+    enum TileDemand { HALL, PASSIVE }
+    private enum ReadKind { PREFETCH, PASSIVE, EXPLICIT }
+    private record Warmup(Mantle<Matter> mantle, int x, int z, ReadKind kind) {}
 
     private final Engine engine;
     private final IrisResources resources;
@@ -29,9 +31,10 @@ final class ForgeWorldManager implements EngineWorldManager {
     private final HeapHeadroomMonitor heap;
     private final LongSupplier nanoTime;
     private final LinkedHashMap<Plate, Long> prefetches = new LinkedHashMap<>();
-    private final LinkedHashMap<Plate, Long> tileRequests = new LinkedHashMap<>();
+    private final LinkedHashMap<Plate, Long> passiveRequests = new LinkedHashMap<>();
+    private final LinkedHashMap<Plate, Long> hallRequests = new LinkedHashMap<>();
     private Warmup queued;
-    private volatile boolean reading;
+    private volatile ReadKind reading;
     private volatile int entities;
     private volatile int chunks;
     private volatile double saturation;
@@ -66,16 +69,17 @@ final class ForgeWorldManager implements EngineWorldManager {
     // Player/forced hints and marker scans can revisit different chunks of one plate every tick.
     // Only the owner touches this history. Rejected hints never move the retry deadline.
     synchronized void prefetch(Mantle<Matter> expected, int x, int z) {
-        if (queued != null || reading || maintenance.isShutdown() || underPressure()) return;
-        if (admit(prefetches, x, z)) submit(new Warmup(expected, x, z, true));
+        if (queued != null || reading != null || maintenance.isShutdown() || underPressure()) return;
+        if (admit(prefetches, x, z)) submit(new Warmup(expected, x, z, ReadKind.PREFETCH));
     }
 
-    // Multiple live tiles can ask about one plate. Cap retries even for a missing payload.
-    // A previous speculative attempt must not throttle the first real interaction.
-    synchronized boolean warmTile(Mantle<Matter> expected, int x, int z) {
-        if (reading || maintenance.isShutdown() || queued != null && !queued.speculative()
-                || !admit(tileRequests, x, z)) return false;
-        warm(expected, x, z);
+    // A nearby stamped tile may have no payload. Its retry budget must never spend the
+    // first key use or eligible Hall spawner request on the same plate.
+    synchronized boolean warmTile(Mantle<Matter> expected, int x, int z, TileDemand demand) {
+        boolean hall = demand == TileDemand.HALL;
+        var kind = hall ? ReadKind.EXPLICIT : ReadKind.PASSIVE;
+        if (!availableFor(kind) || !admit(hall ? hallRequests : passiveRequests, x, z)) return false;
+        submit(new Warmup(expected, x, z, kind));
         return true;
     }
 
@@ -90,15 +94,25 @@ final class ForgeWorldManager implements EngineWorldManager {
         return true;
     }
 
-    // A queued hint may be discarded under pressure. Give its slot to an interaction or
-    // confirmed invalidation, even when it needs the very same plate.
     synchronized void warm(Mantle<Matter> expected, int x, int z) {
-        if (reading || maintenance.isShutdown()) return;
-        if (queued == null) submit(new Warmup(expected, x, z, false));
-        else if (queued.speculative()) queued = new Warmup(expected, x, z, false);
+        if (availableFor(ReadKind.EXPLICIT)) submit(new Warmup(expected, x, z, ReadKind.EXPLICIT));
+    }
+
+    // Explicit demand takes a queued probe's slot. If the probe is already doing I/O,
+    // reserve one follow-up on the same serial worker. The worker rechecks residency.
+    private boolean availableFor(ReadKind kind) {
+        if (maintenance.isShutdown()) return false;
+        var active = reading;
+        if (active != null && !(active == ReadKind.PASSIVE && kind == ReadKind.EXPLICIT)) return false;
+        return queued == null || queued.kind() == ReadKind.PREFETCH
+                || queued.kind() == ReadKind.PASSIVE && kind == ReadKind.EXPLICIT;
     }
 
     private void submit(Warmup request) {
+        if (queued != null) {
+            queued = request;
+            return;
+        }
         queued = request;
         try {
             maintenance.execute(this::readPlate);
@@ -108,13 +122,13 @@ final class ForgeWorldManager implements EngineWorldManager {
         }
     }
 
-    // One queued or running read. Release the lock before acquiring a lease or doing disk I/O.
+    // Release the lock before acquiring a lease or doing disk I/O.
     private void readPlate() {
         Warmup request;
         synchronized (this) {
             request = queued;
             queued = null;
-            reading = true;
+            reading = request.kind();
         }
         var expected = request.mantle();
         int x = request.x();
@@ -123,14 +137,14 @@ final class ForgeWorldManager implements EngineWorldManager {
             EngineLifecycleTasks.run(engine, "auram_deferred_warm", () -> {
                 if (engine.getWorldManager() == this && EngineMaintenance.isAvailable(engine)
                         && engine.getMantle().getMantle() == expected && !expected.isChunkLoaded(x, z)
-                        && (!request.speculative() || !underPressure())) {
+                        && (request.kind() != ReadKind.PREFETCH || !underPressure())) {
                     ForgePlateWarmup.existing(expected, x, z);
                 }
             });
         } catch (RuntimeException failure) {
             IrisLogging.reportError("Iris mantle warm-up failed at " + x + "," + z, failure);
         } finally {
-            reading = false;
+            reading = null;
         }
     }
 
