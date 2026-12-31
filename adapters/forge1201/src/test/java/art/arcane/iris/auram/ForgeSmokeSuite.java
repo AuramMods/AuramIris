@@ -8,6 +8,7 @@ import art.arcane.iris.auram.engine.ForgeMarkerLootSmoke;
 import art.arcane.iris.auram.engine.ForgeMarkerMobsSmoke;
 import art.arcane.iris.auram.engine.ForgeRepeatMarkerSmoke;
 import art.arcane.iris.auram.engine.ForgeTileLifecycleSmoke;
+import art.arcane.iris.auram.engine.ForgeWorldHooksSmoke;
 import art.arcane.iris.auram.engine.NaturalColumnsSmoke;
 import art.arcane.iris.auram.engine.RelicPlannerSmoke;
 import art.arcane.iris.auram.engine.RiverFieldTest;
@@ -68,6 +69,7 @@ public final class ForgeSmokeSuite {
         ForgeLootCompatibilitySmoke.main(noArgs);
         ForgeMarkerLootSmoke.main(noArgs);
         ForgeMarkerMobsSmoke.main(noArgs);
+        ForgeWorldHooksSmoke.main(noArgs);
         ForgeInitialMarkerSmoke.main(noArgs);
         ForgeRepeatMarkerSmoke.main(noArgs);
         IrisNativeSpawnSmoke.main(noArgs);

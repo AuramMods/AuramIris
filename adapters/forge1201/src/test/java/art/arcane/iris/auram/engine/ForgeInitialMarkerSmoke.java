@@ -128,6 +128,7 @@ public final class ForgeInitialMarkerSmoke {
         boolean reenter;
         boolean wet = true;
         int fluidChecks;
+        int prefetched;
         int warmed;
 
         Fixture(IrisEngine engine, BiomeEnvironment environment) {
@@ -142,6 +143,7 @@ public final class ForgeInitialMarkerSmoke {
             if (unloaded && x == 1024 && z == 1024) return false;
             return !missing || x != KEY.x() + 1 || z != KEY.z() - 1;
         }
+        @Override public void prefetch(ChunkKey key) { prefetched++; }
         @Override public void warm(ChunkKey key) { warmed++; }
 
         @Override public BiomeEnvironment environment(int x, int y, int z) {
@@ -212,7 +214,8 @@ public final class ForgeInitialMarkerSmoke {
             cold.offer(new ChunkKey(1024, 1024));
             cold.tick();
             cold.close();
-            require(warmed == 1 && !engine.getMantle().getMantle().isChunkLoaded(1024, 1024), "cold plate created");
+            require(prefetched == 1 && warmed == 0 && !engine.getMantle().getMantle().isChunkLoaded(1024, 1024),
+                    "cold marker scan forced a demand read");
             put(4, 24, 4, CAPTAIN);
             put(1, 12, 0, "cave_floor");
             put(1, 13, 0, "cave_ceiling");

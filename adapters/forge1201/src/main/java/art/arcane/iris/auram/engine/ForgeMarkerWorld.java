@@ -133,6 +133,10 @@ final class ForgeMarkerWorld implements RepeatMarkerPass.World, BlockGetter {
         return world.isChunkLoaded(x, z);
     }
 
+    @Override public void prefetch(ChunkKey key) {
+        manager.prefetch(mantle, key.x(), key.z());
+    }
+
     @Override public void warm(ChunkKey key) {
         manager.warm(mantle, key.x(), key.z());
     }

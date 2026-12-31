@@ -58,6 +58,7 @@ final class InitialMarkerPass {
             return true;
         }
 
+        void prefetch(ChunkKey key);
         void warm(ChunkKey key);
         BiomeEnvironment environment(int x, int relativeY, int z);
         BlockState getBlockState(BlockPos pos);
@@ -135,7 +136,7 @@ final class InitialMarkerPass {
         ChunkKey key = scan.key;
         if (!safe(key)) return true; // A later player/forced hint will rediscover the chunk.
         if (!mantle.isChunkLoaded(key.x(), key.z())) {
-            world.warm(key);
+            world.prefetch(key);
             return ++scan.coldTries >= 8;
         }
         try (var pin = new Pin()) {

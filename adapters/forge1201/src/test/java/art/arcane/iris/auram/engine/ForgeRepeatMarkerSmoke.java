@@ -507,6 +507,7 @@ public final class ForgeRepeatMarkerSmoke {
         @Override public Population population() { return population; }
         @Override public Iterator<ChunkPos> visibleChunks() { samples++; return visible.iterator(); }
         @Override public boolean loaded(int x, int z) { return !missing || x != key.x() - 1 || z != key.z(); }
+        @Override public void prefetch(ChunkKey key) { throw new AssertionError("repeat prefetched " + key); }
         @Override public void warm(ChunkKey key) { throw new AssertionError("repeat warmed " + key); }
         @Override public BlockState getBlockState(BlockPos pos) {
             require(pos.equals(position), "wrong placement position");

@@ -133,7 +133,7 @@ public final class ForgeDeferredWrites implements AutoCloseable {
         if (repeats != null && current(level)) repeats.tick(System.currentTimeMillis());
         if (!updates || !current(level) || processor == null) return;
         if (next != null && !mantle.isChunkLoaded(next.x(), next.z()) && world.isChunkLoaded(next.x(), next.z())) {
-            manager.warm(mantle, next.x(), next.z());
+            manager.prefetch(mantle, next.x(), next.z());
         }
         // Each pass has its own resumable record and cavern probe limits.
         budget.begin();

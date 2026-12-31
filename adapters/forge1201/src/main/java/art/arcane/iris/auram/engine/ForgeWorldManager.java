@@ -1,5 +1,6 @@
 package art.arcane.iris.auram.engine;
 
+import art.arcane.iris.generation.memory.HeapHeadroomMonitor;
 import art.arcane.iris.generation.runtime.Engine;
 import art.arcane.iris.generation.runtime.EngineLifecycleTasks;
 import art.arcane.iris.generation.runtime.EngineMaintenance;
@@ -9,29 +10,47 @@ import art.arcane.volmlib.util.mantle.ForgePlateWarmup;
 import art.arcane.volmlib.util.mantle.runtime.Mantle;
 import art.arcane.volmlib.util.matter.Matter;
 
+import java.util.LinkedHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /** Sample Minecraft's own spawn state on the server thread. Iris maintenance may do disk I/O. */
 final class ForgeWorldManager implements EngineWorldManager {
+    private static final long RETRY_NANOS = TimeUnit.SECONDS.toNanos(15);
+    private record Plate(int x, int z) {}
+    private record Warmup(Mantle<Matter> mantle, int x, int z, boolean speculative) {}
+
     private final Engine engine;
     private final IrisResources resources;
-    private final ScheduledExecutorService maintenance = Executors.newSingleThreadScheduledExecutor(task -> {
-        Thread thread = new Thread(task, "Auram Iris maintenance");
-        thread.setDaemon(true);
-        return thread;
-    });
-    private volatile boolean warming;
+    private final ScheduledExecutorService maintenance;
+    private final HeapHeadroomMonitor heap;
+    private final LongSupplier nanoTime;
+    private final LinkedHashMap<Plate, Long> prefetches = new LinkedHashMap<>();
+    private Warmup queued;
+    private volatile boolean reading;
     private volatile int entities;
     private volatile int chunks;
     private volatile double saturation;
     private volatile long savedAt = System.nanoTime();
 
     ForgeWorldManager(Engine engine, IrisResources resources) {
+        this(engine, resources, Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "Auram Iris maintenance");
+            thread.setDaemon(true);
+            return thread;
+        }), HeapHeadroomMonitor.get(), System::nanoTime);
+    }
+
+    ForgeWorldManager(Engine engine, IrisResources resources, ScheduledExecutorService maintenance,
+                      HeapHeadroomMonitor heap, LongSupplier nanoTime) {
         this.engine = engine;
         this.resources = resources;
+        this.maintenance = maintenance;
+        this.heap = heap;
+        this.nanoTime = nanoTime;
     }
 
     @Override
@@ -39,29 +58,61 @@ final class ForgeWorldManager implements EngineWorldManager {
         maintenance.scheduleWithFixedDelay(this::maintain, 2, 2, TimeUnit.SECONDS);
     }
 
-    // One queued or running disk read per runtime, shared with its existing maintenance worker.
-    // The owner supplies only coordinates that were already FULL. Never touch the level here.
-    void warm(Mantle<Matter> expected, int x, int z) {
-        if (warming || maintenance.isShutdown()) return;
-        warming = true;
+    // Player/forced hints and marker scans can revisit different chunks of one plate every tick.
+    // Only the owner touches this history. Rejected hints never move the retry deadline.
+    synchronized void prefetch(Mantle<Matter> expected, int x, int z) {
+        if (queued != null || reading || maintenance.isShutdown() || heap.pressure() > 0) return;
+        var plate = new Plate(x >> 5, z >> 5);
+        long now = nanoTime.getAsLong();
+        Long last = prefetches.get(plate);
+        if (last != null && now - last < RETRY_NANOS) return;
+        prefetches.remove(plate);
+        prefetches.put(plate, now);
+        if (prefetches.size() > 512) prefetches.remove(prefetches.keySet().iterator().next());
+        submit(new Warmup(expected, x, z, true));
+    }
+
+    // A queued hint may be discarded under pressure. Give its slot to an interaction or
+    // confirmed invalidation, even when it needs the very same plate.
+    synchronized void warm(Mantle<Matter> expected, int x, int z) {
+        if (reading || maintenance.isShutdown()) return;
+        if (queued == null) submit(new Warmup(expected, x, z, false));
+        else if (queued.speculative()) queued = new Warmup(expected, x, z, false);
+    }
+
+    private void submit(Warmup request) {
+        queued = request;
         try {
-            maintenance.execute(() -> {
-                try {
-                    EngineLifecycleTasks.run(engine, "auram_deferred_warm", () -> {
-                        if (engine.getWorldManager() == this && EngineMaintenance.isAvailable(engine)
-                                && engine.getMantle().getMantle() == expected && !expected.isChunkLoaded(x, z)) {
-                            ForgePlateWarmup.existing(expected, x, z);
-                        }
-                    });
-                } catch (RuntimeException failure) {
-                    IrisLogging.reportError("Iris mantle warm-up failed at " + x + "," + z, failure);
-                } finally {
-                    warming = false;
+            maintenance.execute(this::readPlate);
+        } catch (RejectedExecutionException stopped) {
+            queued = null;
+            if (!maintenance.isShutdown()) throw stopped;
+        }
+    }
+
+    // One queued or running read. Release the lock before acquiring a lease or doing disk I/O.
+    private void readPlate() {
+        Warmup request;
+        synchronized (this) {
+            request = queued;
+            queued = null;
+            reading = true;
+        }
+        var expected = request.mantle();
+        int x = request.x();
+        int z = request.z();
+        try {
+            EngineLifecycleTasks.run(engine, "auram_deferred_warm", () -> {
+                if (engine.getWorldManager() == this && EngineMaintenance.isAvailable(engine)
+                        && engine.getMantle().getMantle() == expected && !expected.isChunkLoaded(x, z)
+                        && (!request.speculative() || heap.pressure() == 0)) {
+                    ForgePlateWarmup.existing(expected, x, z);
                 }
             });
-        } catch (RejectedExecutionException stopped) {
-            warming = false;
-            if (!maintenance.isShutdown()) throw stopped;
+        } catch (RuntimeException failure) {
+            IrisLogging.reportError("Iris mantle warm-up failed at " + x + "," + z, failure);
+        } finally {
+            reading = false;
         }
     }
 

@@ -1,15 +1,17 @@
 package art.arcane.iris.auram.engine;
 
-import art.arcane.iris.generation.runtime.EngineLifecycleTasks;
+import art.arcane.iris.generation.memory.HeapHeadroomMonitor;
 import art.arcane.iris.generation.runtime.EngineTarget;
+import art.arcane.iris.generation.runtime.EngineWorldManagerProvider;
 import art.arcane.iris.generation.runtime.IrisEngine;
+import art.arcane.iris.generation.runtime.PreservationRegistry;
 import art.arcane.iris.integration.Identifier;
 import art.arcane.iris.pack.AtomicDirectoryPublisher;
 import art.arcane.iris.pack.loading.IrisData;
+import art.arcane.iris.spi.IrisServices;
 import art.arcane.iris.structure.object.IrisObjectPlacement;
 import art.arcane.iris.world.IrisWorld;
 import art.arcane.iris.world.loot.LootDraw;
-import art.arcane.volmlib.util.mantle.ForgePlateWarmup;
 import art.arcane.volmlib.util.mantle.flag.MantleFlag;
 import art.arcane.volmlib.util.matter.MatterUpdate;
 import net.minecraft.SharedConstants;
@@ -31,8 +33,10 @@ import net.minecraft.world.level.block.state.properties.ChestType;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.List;
-import java.util.concurrent.FutureTask;
+import java.util.Set;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /** Mapped smoke main. Supply --forge for the two checks requiring patched Forge classes. */
@@ -47,8 +51,8 @@ public final class ForgeWorldHooksSmoke {
         try {
             changes();
             inventory();
-            session(root, registries, false);
-            session(root, registries, true);
+            session(root, registries, null);
+            session(root, registries, new WarmWorker());
             if (List.of(args).contains("--forge")) forgeOnly();
         } finally {
             AtomicDirectoryPublisher.deleteTree(root);
@@ -56,17 +60,22 @@ public final class ForgeWorldHooksSmoke {
         System.out.println("PASS ForgeWorldHooksSmoke");
     }
 
-    private static void session(Path root, RegistryAccess registries, boolean reopen) throws Exception {
+    private static void session(Path root, RegistryAccess registries, WarmWorker worker) throws Exception {
         try (var platform = ForgePlatform.bind(root.resolve("iris"), registries, Thread.currentThread())) {
             var input = PilotPack.install(platform.packsFolder().toPath(), -64, 384, 384);
             var world = IrisWorld.builder().platformIdentity("minecraft:overworld").name("minecraft_overworld")
                     .worldFolder(root.toFile()).seed(104729L).minHeight(-64).maxHeight(320).build();
             var data = IrisData.openRuntime(input.toFile());
             var target = new EngineTarget(world, data.getDimensionLoader().load("auram"), data);
+            if (worker != null) {
+                EngineWorldManagerProvider provider = engine -> new ForgeWorldManager(engine,
+                        (IrisResources) IrisServices.get(PreservationRegistry.class), worker, worker.heap, () -> worker.now);
+                IrisServices.register(EngineWorldManagerProvider.class, provider);
+            }
             var engine = new IrisEngine(target, IrisEngine.InitializationMode.RUNTIME);
             try {
                 var mantle = engine.getMantle().getMantle();
-                if (!reopen) {
+                if (worker == null) {
                     var chunk = mantle.useChunk(-33, 2);
                     try {
                         chunk.flag(MantleFlag.REAL, true);
@@ -77,12 +86,7 @@ public final class ForgeWorldHooksSmoke {
                     loot(root, platform);
                 } else {
                     require(!mantle.isChunkLoaded(-33, 2), "expected cold plate");
-                    var worker = new FutureTask<>(() -> EngineLifecycleTasks.run(engine, "test_warm", () -> {
-                        ForgePlateWarmup.existing(mantle, -34, 2);
-                        ForgePlateWarmup.existing(mantle, 200, 200);
-                    }));
-                    new Thread(worker, "smoke plate read").start();
-                    require(worker.get(30, TimeUnit.SECONDS), "warmup not admitted");
+                    worker.checkWarmups(engine);
                     require(!mantle.isChunkLoaded(200, 200), "created absent plate");
                     require(!mantle.withLoadedChunk(-34, 2, c -> true), "created absent slot");
                     require(mantle.withLoadedChunk(-33, 2, c -> c.isFlagged(MantleFlag.REAL)
@@ -91,6 +95,63 @@ public final class ForgeWorldHooksSmoke {
             } finally {
                 engine.close();
             }
+        }
+    }
+
+    // Hold submissions so a simulated collection can occur before the actual maintenance read.
+    private static final class WarmWorker extends ScheduledThreadPoolExecutor {
+        final HeapHeadroomMonitor heap = new HeapHeadroomMonitor(name -> null, Set.of(), Set.of(), 60, 100, 90);
+        final ArrayDeque<Runnable> reads = new ArrayDeque<>();
+        long now;
+
+        WarmWorker() { super(1); }
+        @Override public void execute(Runnable task) { reads.add(task); }
+
+        void runRead() throws Exception {
+            require(reads.size() == 1, "expected one queued read, got " + reads.size());
+            schedule(reads.remove(), 0, TimeUnit.SECONDS).get(30, TimeUnit.SECONDS);
+        }
+
+        void checkWarmups(IrisEngine engine) throws Exception {
+            var manager = (ForgeWorldManager) engine.getWorldManager();
+            var mantle = engine.getMantle().getMantle();
+            manager.prefetch(mantle, -34, 2);
+            heap.override(50);
+            runRead();
+            require(!mantle.isChunkLoaded(-33, 2), "queued hint ignored new pressure");
+
+            manager.warm(mantle, -33, 2);
+            runRead();
+            require(mantle.isChunkLoaded(-33, 2), "demand blocked by pressure or cooldown");
+            mantle.trim(-1);
+            mantle.unloadTectonicPlate(Integer.MAX_VALUE);
+            require(!mantle.isChunkLoaded(-33, 2), "fixture did not evict the plate");
+
+            for (int tick = 0; tick < 1200; tick++) {
+                now += TimeUnit.MILLISECONDS.toNanos(50);
+                manager.prefetch(mantle, -34 + tick % 2, 2);
+            }
+            require(reads.isEmpty(), "stationary interests resubmitted an evicted plate under pressure");
+
+            heap.override(90);
+            manager.prefetch(mantle, -34, 2);
+            runRead();
+            require(mantle.isChunkLoaded(-33, 2), "stationary interest did not recover");
+            mantle.trim(-1);
+            mantle.unloadTectonicPlate(Integer.MAX_VALUE);
+            require(!mantle.isChunkLoaded(-33, 2), "second eviction failed");
+            now += TimeUnit.SECONDS.toNanos(3);
+            manager.prefetch(mantle, -33, 2);
+            require(reads.isEmpty(), "another chunk bypassed plate backoff");
+            manager.prefetch(mantle, 200, 200);
+            runRead();
+            now += TimeUnit.SECONDS.toNanos(12);
+            manager.prefetch(mantle, -34, 2);
+            require(reads.size() == 1, "stationary hint did not retry after backoff");
+            heap.override(50);
+            manager.warm(mantle, -33, 2);
+            runRead();
+            require(mantle.isChunkLoaded(-33, 2), "queued hint swallowed explicit demand");
         }
     }
 
